@@ -3,6 +3,13 @@
     "backend",
     "tests"
   ],
+  "exclude": [
+    "**/.*",
+    "**/.venv",
+    "**/venv",
+    "**/node_modules",
+    "**/__pycache__"
+  ],
   "extraPaths": [
     "backend"
   ],
