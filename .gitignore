@@ -1,0 +1,109 @@
+# ==============================================================================
+# Git Ignore Configuration
+# AI-Based Insider Threat Detection & Behavioral Analytics System
+# ==============================================================================
+
+# --- Environment and Secret Files ---
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+credentials.json
+service_account.json
+
+# --- Python Virtual Environments & Packages ---
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+venv
+.venv
+**/venv
+**/.venv
+
+# --- Logs ---
+*.log
+backend.log
+frontend.log
+
+
+# --- Node / Frontend Dependencies & Builds ---
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Large Raw & Processed Datasets ---
+# Raw archives and extracted CSV data streams
+datasets/*.zip
+datasets/*.tar.gz
+datasets/*.tar
+datasets/r4.2/
+datasets/cert-r4.2/
+datasets/raw/
+datasets/processed/*.csv
+datasets/processed/*.parquet
+*.csv
+*.tsv
+*.parquet
+*.h5
+datasets/*
+!datasets/README.md
+backend/data/uploads/
+data/uploads/
+
+# --- Machine Learning Model Artifacts & Weights ---
+models/*.joblib
+models/*.pkl
+models/*.pickle
+models/*.pt
+models/*.pth
+models/*.bin
+models/*.onnx
+!models/README.md
+
+# --- Python Cache & Temporary Files ---
+__pycache__/
+*/__pycache__/
+*/*/__pycache__/
+*/*/*/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Jupyter Notebook Checkpoints ---
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# --- Operating System & Editor Files ---
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+.idea/
+*.swp
+*.swo
+
+# --- RAG Vector Stores & Embedding Caches ---
+backend/data/vector_store/
+data/vector_store/
+vector_store/
+*.faiss
+*.index
+!knowledge/**/*.md
+!knowledge/**/*.txt
+

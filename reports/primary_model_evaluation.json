@@ -1,0 +1,348 @@
+{
+  "model_metadata": {
+    "model_name": "Isolation Forest - Primary Behavioral Model",
+    "model_version": "1.0.0",
+    "model_class": "sklearn.ensemble.IsolationForest",
+    "dataset_name": "CERT Insider Threat Dataset Release 4.2",
+    "training_timestamp_utc": "2026-09-17T18:46:38.756144",
+    "training_duration_seconds": 2.24,
+    "split_information": {
+      "train_date_range": {
+        "start": "2010-01-02",
+        "end": "2010-12-17",
+        "days": 350
+      },
+      "val_date_range": {
+        "start": "2010-12-18",
+        "end": "2011-03-02",
+        "days": 75
+      },
+      "test_date_range": {
+        "start": "2011-03-03",
+        "end": "2011-05-17",
+        "days": 76
+      },
+      "train_samples": 239854,
+      "val_samples": 45138,
+      "test_samples": 45460
+    },
+    "feature_count": 20,
+    "feature_names": [
+      "login_count",
+      "unique_login_computers",
+      "after_hours_login_count",
+      "weekend_login_count",
+      "usb_connect_count",
+      "usb_disconnect_count",
+      "unique_devices",
+      "files_copied",
+      "unique_files",
+      "unique_file_types",
+      "emails_sent",
+      "external_email_count",
+      "total_attachment_count",
+      "emails_with_attachments",
+      "after_hours_email_count",
+      "large_email_count",
+      "web_request_count",
+      "unique_domains",
+      "after_hours_web_count",
+      "total_events"
+    ],
+    "excluded_features": [
+      "job_search_visits",
+      "cloud_storage_visits"
+    ],
+    "model_parameters": {
+      "n_estimators": 200,
+      "contamination": 0.015,
+      "contamination_rationale": "Contamination set to 0.015 (1.5%) calibrated against validation set to flag approximately 15 anomalous user-days per 1,000 active daily profiles, aligning with human SOC triage capacity.",
+      "random_state": 42,
+      "max_samples": "auto (256)",
+      "bootstrap": false
+    },
+    "score_calibration": {
+      "score_formula": "anomaly_score = clip((( -score_samples(X) - min ) / ( max - min )) * 100, 0, 100)",
+      "score_semantics": "Non-probabilistic bounded severity index (0-100) reflecting tree path brevity. Higher scores denote severe structural deviations from the training baseline.",
+      "train_score_min": 0.34301694491458823,
+      "train_score_max": 0.7720584464398709,
+      "train_decision_threshold": -0.6245431979660119
+    },
+    "training_feature_statistics": {
+      "login_count": {
+        "mean": 1.428823367548592,
+        "std": 0.8096005293875793,
+        "median": 1.0,
+        "min": 0.0,
+        "max": 9.0,
+        "p75": 2.0,
+        "p95": 3.0,
+        "p99": 5.0
+      },
+      "unique_login_computers": {
+        "mean": 1.1604851284531423,
+        "std": 0.6619852243527626,
+        "median": 1.0,
+        "min": 0.0,
+        "max": 7.0,
+        "p75": 1.0,
+        "p95": 2.0,
+        "p99": 5.0
+      },
+      "after_hours_login_count": {
+        "mean": 0.5593527729368699,
+        "std": 0.7593399373362436,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 8.0,
+        "p75": 1.0,
+        "p95": 1.0,
+        "p99": 4.0
+      },
+      "weekend_login_count": {
+        "mean": 0.035438224920159765,
+        "std": 0.26715528228035934,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 7.0,
+        "p75": 0.0,
+        "p95": 0.0,
+        "p99": 2.0
+      },
+      "usb_connect_count": {
+        "mean": 0.622457828512345,
+        "std": 1.8590911006903719,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 14.0,
+        "p75": 0.0,
+        "p95": 4.0,
+        "p99": 9.0
+      },
+      "usb_disconnect_count": {
+        "mean": 0.6184137016685151,
+        "std": 1.8502990571521392,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 14.0,
+        "p75": 0.0,
+        "p95": 4.0,
+        "p99": 9.0
+      },
+      "unique_devices": {
+        "mean": 0.19625272040491298,
+        "std": 0.5133254608040281,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 6.0,
+        "p75": 0.0,
+        "p95": 1.0,
+        "p99": 1.0
+      },
+      "files_copied": {
+        "mean": 1.3552077513820908,
+        "std": 4.700298151889364,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 54.0,
+        "p75": 0.0,
+        "p95": 8.0,
+        "p99": 27.0
+      },
+      "unique_files": {
+        "mean": 1.3552077513820908,
+        "std": 4.700298151889364,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 54.0,
+        "p75": 0.0,
+        "p95": 8.0,
+        "p99": 27.0
+      },
+      "unique_file_types": {
+        "mean": 0.3862724824268096,
+        "std": 1.068068611341173,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 6.0,
+        "p75": 0.0,
+        "p95": 3.0,
+        "p99": 5.0
+      },
+      "emails_sent": {
+        "mean": 7.945325072752591,
+        "std": 5.271534401473764,
+        "median": 9.0,
+        "min": 0.0,
+        "max": 36.0,
+        "p75": 11.0,
+        "p95": 15.0,
+        "p99": 18.0
+      },
+      "external_email_count": {
+        "mean": 3.786457595036981,
+        "std": 3.5327610722568843,
+        "median": 3.0,
+        "min": 0.0,
+        "max": 33.0,
+        "p75": 6.0,
+        "p95": 11.0,
+        "p99": 14.0
+      },
+      "total_attachment_count": {
+        "mean": 3.2112618509593336,
+        "std": 4.3141351337276275,
+        "median": 1.0,
+        "min": 0.0,
+        "max": 50.0,
+        "p75": 5.0,
+        "p95": 12.0,
+        "p99": 18.0
+      },
+      "emails_with_attachments": {
+        "mean": 1.6965654106247967,
+        "std": 2.0373616562802996,
+        "median": 1.0,
+        "min": 0.0,
+        "max": 18.0,
+        "p75": 3.0,
+        "p95": 6.0,
+        "p99": 8.0
+      },
+      "after_hours_email_count": {
+        "mean": 0.5097350888457145,
+        "std": 1.6220505703060992,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 27.0,
+        "p75": 0.0,
+        "p95": 3.0,
+        "p99": 9.0
+      },
+      "large_email_count": {
+        "mean": 0.07012182410966672,
+        "std": 0.2729207030721395,
+        "median": 0.0,
+        "min": 0.0,
+        "max": 5.0,
+        "p75": 0.0,
+        "p95": 1.0,
+        "p99": 1.0
+      },
+      "web_request_count": {
+        "mean": 85.93277577192792,
+        "std": 57.0910763807082,
+        "median": 95.0,
+        "min": 0.0,
+        "max": 400.0,
+        "p75": 114.0,
+        "p95": 162.0,
+        "p99": 190.0
+      },
+      "unique_domains": {
+        "mean": 27.158825785686293,
+        "std": 14.254954618216065,
+        "median": 28.0,
+        "min": 0.0,
+        "max": 90.0,
+        "p75": 38.0,
+        "p95": 50.0,
+        "p99": 59.0
+      },
+      "after_hours_web_count": {
+        "mean": 5.210919976318928,
+        "std": 8.128915264380353,
+        "median": 2.0,
+        "min": 0.0,
+        "max": 205.0,
+        "p75": 8.0,
+        "p95": 20.0,
+        "p99": 35.0
+      },
+      "total_events": {
+        "mean": 97.90300349379206,
+        "std": 63.33131947057238,
+        "median": 105.0,
+        "min": 0.0,
+        "max": 438.0,
+        "p75": 132.0,
+        "p95": 185.0,
+        "p99": 229.0
+      }
+    }
+  },
+  "primary_model_evaluation": {
+    "evaluation_split": "TEST",
+    "test_records_total": 45460,
+    "test_date_range": {
+      "start": "2011-03-03",
+      "end": "2011-05-17"
+    },
+    "ground_truth_exact_observables": {
+      "positives": 66,
+      "negatives": 45394,
+      "positive_prevalence_pct": 0.145,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1_score": 0.0,
+      "roc_auc": 0.8215,
+      "pr_auc": 0.00467,
+      "false_positive_rate": 0.01436,
+      "confusion_matrix": {
+        "true_negatives": 44742,
+        "false_positives": 652,
+        "false_negatives": 66,
+        "true_positives": 0
+      }
+    },
+    "ground_truth_scenario_interval": {
+      "positives": 119,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1_score": 0.0,
+      "roc_auc": 0.8142,
+      "pr_auc": 0.00693
+    }
+  },
+  "secondary_ablation_model_evaluation": {
+    "model_name": "SECONDARY SCENARIO-ENRICHED MODEL (Ablation Comparison)",
+    "feature_count": 22,
+    "features": [
+      "login_count",
+      "unique_login_computers",
+      "after_hours_login_count",
+      "weekend_login_count",
+      "usb_connect_count",
+      "usb_disconnect_count",
+      "unique_devices",
+      "files_copied",
+      "unique_files",
+      "unique_file_types",
+      "emails_sent",
+      "external_email_count",
+      "total_attachment_count",
+      "emails_with_attachments",
+      "after_hours_email_count",
+      "large_email_count",
+      "web_request_count",
+      "unique_domains",
+      "after_hours_web_count",
+      "total_events",
+      "job_search_visits",
+      "cloud_storage_visits"
+    ],
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1_score": 0.0,
+    "roc_auc": 0.8263,
+    "pr_auc": 0.00448,
+    "false_positive_rate": 0.01546,
+    "confusion_matrix": {
+      "true_negatives": 44692,
+      "false_positives": 702,
+      "false_negatives": 66,
+      "true_positives": 0
+    }
+  },
+  "evaluation_timestamp_utc": "2026-09-17T18:46:41Z"
+}
