@@ -79,7 +79,7 @@ class Settings:
         self.DATABASE_NAME = self.MONGODB_DATABASE  # Alias for backward compatibility
 
         self.GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-        self.GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
 
         raw_jwt_secret = os.getenv("JWT_SECRET", "").strip()
         if self.ENVIRONMENT == "production":

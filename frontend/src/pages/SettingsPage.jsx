@@ -4,10 +4,48 @@ import { getHealth } from '../services/api';
 
 export default function SettingsPage() {
   const [health, setHealth] = useState(null);
+  const [healthError, setHealthError] = useState(false);
 
   useEffect(() => {
-    getHealth().then(setHealth).catch(() => {});
+    let cancelled = false;
+    getHealth()
+      .then((data) => {
+        if (!cancelled) {
+          setHealth(data);
+          setHealthError(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHealthError(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const isProviderConfigured = Boolean(
+    health && (health.gemini || health.gemini_configured)
+  );
+  const isFallbackActive = Boolean(
+    health && (health.ai_fallback_active || health.ai_status === 'fallback' || !isProviderConfigured)
+  );
+  const aiProviderLabel = !health
+    ? (healthError ? 'Status Unavailable' : 'Checking status...')
+    : !isProviderConfigured
+    ? 'Local Fallback (Deterministic)'
+    : isFallbackActive
+    ? 'Local Fallback (Gemini Degraded)'
+    : (health.ai_provider || 'Google Gemini');
+  const configuredModelName = health?.ai_model || (isProviderConfigured ? 'Configured (restart backend to inspect model)' : 'Not configured');
+  const aiModelSubtitle = !health
+    ? (healthError ? 'Unable to load runtime AI metadata' : 'Loading runtime AI metadata...')
+    : !isProviderConfigured
+    ? `Configured model: ${configuredModelName} (API key missing — fallback active)`
+    : isFallbackActive
+    ? `Configured model: ${configuredModelName} (Runtime fallback active)`
+    : `Model: ${configuredModelName} (Configured • Live API active)`;
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -49,10 +87,18 @@ export default function SettingsPage() {
           <div className="p-3.5 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
             <span className="text-slate-500 text-[11px]">AI Threat Explainer</span>
             <div className="flex items-center gap-2 text-slate-200 font-bold">
-              <span className="w-2 h-2 rounded-full bg-purple-400" />
-              <span>{health?.gemini || health?.gemini_configured ? 'Google Gemini' : 'Local Fallback'}</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  !health
+                    ? (healthError ? 'bg-red-400' : 'bg-slate-500')
+                    : !isFallbackActive
+                    ? 'bg-purple-400'
+                    : 'bg-amber-400'
+                }`}
+              />
+              <span>{aiProviderLabel}</span>
             </div>
-            <span className="text-[10px] text-slate-500 block">gemini-2.5-flash / Heuristic</span>
+            <span className="text-[10px] text-slate-500 block">{aiModelSubtitle}</span>
           </div>
         </div>
       </div>

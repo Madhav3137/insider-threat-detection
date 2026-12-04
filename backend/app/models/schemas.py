@@ -53,6 +53,10 @@ class HealthResponse(BaseModel):
     mongodb: bool = Field(default=False, description="MongoDB database connectivity status")
     gemini: bool = Field(default=False, description="Gemini AI API key configured")
     gemini_configured: bool = Field(default=False, description="Alias for backward compatibility")
+    ai_provider: str = Field(default="Google Gemini", description="Configured external AI provider")
+    ai_model: Optional[str] = Field(default=None, description="Configured Gemini model identifier")
+    ai_status: str = Field(default="fallback", description="AI service availability status ('configured' or 'fallback')")
+    ai_fallback_active: bool = Field(default=False, description="True only when service is unconfigured or last call used local fallback")
     version: str = Field(..., description="Application version")
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

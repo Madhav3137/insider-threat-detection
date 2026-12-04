@@ -114,6 +114,115 @@ def test_1_health_check_response_status(client: TestClient):
     assert res_api.json().get("version") == settings.VERSION
 
 
+def test_1b_health_exposes_runtime_ai_metadata_without_secrets(client: TestClient):
+    """Verify /health separates configured model from transient 503 retries, genuine fallback, and missing config."""
+    import asyncio
+    from google.genai import errors
+
+    secret_key = "AIzaSyRuntimeMetadataTestSecret999"
+    orig_last_mode = gemini_service._last_mode
+    try:
+        with patch.object(gemini_service, "model_name", "gemini-3.5-flash-lite"):
+            # 1. Configured state (prior to any calls)
+            gemini_service._last_mode = None
+            with patch.dict("os.environ", {"GEMINI_API_KEY": secret_key}):
+                res_cfg = client.get("/api/v1/health")
+            assert res_cfg.status_code == 200
+            data_cfg = res_cfg.json()
+            assert data_cfg["ai_provider"] == "Google Gemini"
+            assert data_cfg["ai_model"] == "gemini-3.5-flash-lite"
+            assert data_cfg["ai_status"] == "configured"
+            assert data_cfg["ai_fallback_active"] is False
+            assert data_cfg["gemini"] is True
+            assert data_cfg["gemini_configured"] is True
+            assert secret_key not in res_cfg.text
+            assert settings.JWT_SECRET not in res_cfg.text
+
+            # 2. Temporary 503 followed by HTTP 200 retry keeps configured status and model
+            err_503 = errors.ServerError(
+                503,
+                {"error": {"code": 503, "message": "Service unavailable", "status": "UNAVAILABLE"}},
+            )
+            ok_resp = MagicMock()
+            ok_resp.text = json.dumps({
+                "incident_summary": "Recovered after 503",
+                "risk_explanation": "Suspicious activity",
+                "key_indicators": ["login_count: 10"],
+                "behavioral_story": "User recovered.",
+                "possible_risk_categories": ["unusual_access"],
+                "recommended_investigation_steps": ["Check logs"],
+                "confidence": "high",
+                "disclaimer": "Advisory only.",
+            })
+            mock_client_retry = MagicMock()
+            mock_client_retry.models.generate_content.side_effect = [err_503, err_503, ok_resp]
+
+            async def _no_sleep(_delay):
+                return None
+
+            with patch.dict("os.environ", {"GEMINI_API_KEY": secret_key}), \
+                 patch("google.genai.Client", return_value=mock_client_retry), \
+                 patch("app.services.gemini_service.asyncio.sleep", side_effect=_no_sleep):
+                exp_res = asyncio.run(gemini_service.explain_incident(
+                    user_id="META_503_USR",
+                    date="2011-06-20",
+                    anomaly_score=88.0,
+                    features={"login_count": 10},
+                    deviations=[],
+                    force_regenerate=True,
+                ))
+            assert exp_res["source"] == "gemini"
+
+            with patch.dict("os.environ", {"GEMINI_API_KEY": secret_key}):
+                res_after_retry = client.get("/api/v1/health")
+            d_retry = res_after_retry.json()
+            assert d_retry["ai_model"] == "gemini-3.5-flash-lite"
+            assert d_retry["ai_status"] == "configured"
+            assert d_retry["ai_fallback_active"] is False
+            assert d_retry["gemini_configured"] is True
+
+            # 3. Genuine local fallback (all retries exhausted) reports fallback while preserving configured model & key
+            mock_client_fail = MagicMock()
+            mock_client_fail.models.generate_content.side_effect = [err_503, err_503, err_503]
+            with patch.dict("os.environ", {"GEMINI_API_KEY": secret_key}), \
+                 patch("google.genai.Client", return_value=mock_client_fail), \
+                 patch("app.services.gemini_service.asyncio.sleep", side_effect=_no_sleep):
+                fb_res = asyncio.run(gemini_service.explain_incident(
+                    user_id="META_FB_USR",
+                    date="2011-06-21",
+                    anomaly_score=88.0,
+                    features={"login_count": 10},
+                    deviations=[],
+                    force_regenerate=True,
+                ))
+            assert fb_res["source"] == "fallback"
+
+            with patch.dict("os.environ", {"GEMINI_API_KEY": secret_key}):
+                res_genuine_fb = client.get("/api/v1/health")
+            d_fb = res_genuine_fb.json()
+            assert d_fb["ai_provider"] == "Google Gemini"
+            assert d_fb["ai_model"] == "gemini-3.5-flash-lite"
+            assert d_fb["gemini_configured"] is True
+            assert d_fb["ai_status"] == "fallback"
+            assert d_fb["ai_fallback_active"] is True
+            assert secret_key not in res_genuine_fb.text
+
+            # 4. Missing API key reports fallback and gemini_configured=False while preserving model name
+            with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
+                res_missing = client.get("/api/v1/health")
+            assert res_missing.status_code == 200
+            d_missing = res_missing.json()
+            assert d_missing["ai_provider"] == "Google Gemini"
+            assert d_missing["ai_model"] == "gemini-3.5-flash-lite"
+            assert d_missing["ai_status"] == "fallback"
+            assert d_missing["ai_fallback_active"] is True
+            assert d_missing["gemini"] is False
+            assert d_missing["gemini_configured"] is False
+            assert settings.JWT_SECRET not in res_missing.text
+    finally:
+        gemini_service._last_mode = orig_last_mode
+
+
 def test_2_rag_health_status(client: TestClient):
     """Verify GET /api/v1/rag/health returns 200 for authenticated user."""
     admin_token = get_admin_token()

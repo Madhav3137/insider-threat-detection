@@ -150,6 +150,13 @@ class GeminiThreatExplainer:
         self.model_name = settings.GEMINI_MODEL
         # In-memory incident cache: key -> {"source": "...", "incident_brief": {...}}
         self._cache: Dict[str, Dict[str, Any]] = {}
+        # Tracks whether the most recent live request used Gemini or fell back locally
+        self._last_mode: Optional[str] = None
+
+    @property
+    def last_mode(self) -> Optional[str]:
+        """Returns 'gemini', 'fallback', or None for the most recent execution mode."""
+        return self._last_mode
 
     @property
     def api_key(self) -> str:
@@ -461,6 +468,7 @@ class GeminiThreatExplainer:
         # Check API key configuration (never cache deterministic fallback responses)
         if not self.is_configured():
             logger.warning("GEMINI_API_KEY is missing or unconfigured. Using deterministic fallback explanation.")
+            self._last_mode = "fallback"
             brief = self.generate_fallback_brief(user_id, date, anomaly_score, features, deviations)
             return {"success": True, "source": "fallback", "incident_brief": brief}
 
@@ -518,6 +526,7 @@ class GeminiThreatExplainer:
 
             validated_brief = self._parse_incident_brief_response(raw_text)
 
+            self._last_mode = "gemini"
             res = {"success": True, "source": "gemini", "incident_brief": validated_brief}
             self._cache[cache_key] = res
             logger.info("Successfully generated Gemini incident brief for %s.", cache_key)
@@ -528,6 +537,7 @@ class GeminiThreatExplainer:
                 "Gemini API call or JSON parsing failed: %s. Falling back to local generation.",
                 self._sanitize_error_for_log(e),
             )
+            self._last_mode = "fallback"
             fallback_brief = self.generate_fallback_brief(user_id, date, anomaly_score, features, deviations)
             return {"success": True, "source": "fallback", "incident_brief": fallback_brief}
 
@@ -1305,6 +1315,7 @@ class GeminiThreatExplainer:
         # Check if Gemini is configured
         if not self.is_configured():
             logger.info("GEMINI_API_KEY not configured. Generating deterministic fallback brief for case %s.", case_id)
+            self._last_mode = "fallback"
             fallback_brief = self.generate_case_fallback_brief(evidence_pkg, retrieved_chunks=retrieved_chunks)
             validated_brief = CaseInvestigationBriefSchema(**fallback_brief).model_dump()
             brief_doc = {
@@ -1377,6 +1388,7 @@ class GeminiThreatExplainer:
                 retrieved_chunks=retrieved_chunks,
             )
 
+            self._last_mode = "gemini"
             brief_doc = {
                 "case_id": case_id,
                 "gemini_model": self.model_name,
@@ -1405,6 +1417,7 @@ class GeminiThreatExplainer:
                 case_id,
                 self._sanitize_error_for_log(e),
             )
+            self._last_mode = "fallback"
             fallback_brief = self.generate_case_fallback_brief(evidence_pkg, retrieved_chunks=retrieved_chunks)
             validated_brief = CaseInvestigationBriefSchema(**fallback_brief).model_dump()
             brief_doc = {
