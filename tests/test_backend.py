@@ -43,3 +43,32 @@ def test_threat_schema_validation():
     assert alert.alert_id == "ALT-001"
     assert alert.risk_score == 85.5
     assert alert.anomaly_flag is True
+
+
+def test_settings_debug_defaults_false(monkeypatch):
+    """Verify DEBUG defaults to False when not explicitly set."""
+    from app.core.config import Settings
+
+    monkeypatch.delenv("DEBUG", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    cfg = Settings()
+    assert cfg.DEBUG is False
+
+
+def test_settings_production_requires_jwt_secret(monkeypatch):
+    """Verify production mode enforces an explicit non-default JWT_SECRET."""
+    from app.core.config import Settings
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings()
+
+    monkeypatch.setenv("JWT_SECRET", "replace_with_a_secure_random_32_byte_secret_key")
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings()
+
+    monkeypatch.setenv("JWT_SECRET", "prod_verified_32_byte_secret_key_for_testing_only")
+    cfg = Settings()
+    assert cfg.ENVIRONMENT == "production"
+    assert cfg.JWT_SECRET == "prod_verified_32_byte_secret_key_for_testing_only"

@@ -2,7 +2,7 @@
 
 [![Backend Tests](https://img.shields.io/badge/Tests-245%20Passing-emerald?style=flat-square)](tests/)
 [![Frontend Build](https://img.shields.io/badge/Vite%20Build-Passing%20(335ms)-cyan?style=flat-square)](frontend/)
-[![Model](https://img.shields.io/badge/Model-Isolation%20Forest%20(150%20Trees)-indigo?style=flat-square)](models/)
+[![Model](https://img.shields.io/badge/Model-Isolation%20Forest%20(200%20Trees)-indigo?style=flat-square)](models/)
 [![ROC-AUC](https://img.shields.io/badge/ROC--AUC-0.8215-blue?style=flat-square)](reports/)
 [![License](https://img.shields.io/badge/License-Academic%20Defense-slate?style=flat-square)](#)
 
@@ -28,7 +28,7 @@ SentinelAI models normal employee behavioral baselines across multi-channel digi
 
 ## 2. Key Capabilities
 
-- **Unsupervised Anomaly Detection**: Isolation Forest ensemble (150 trees) trained on 239,854 user-days, evaluated chronologically without target leakage.
+- **Unsupervised Anomaly Detection**: Isolation Forest ensemble (200 trees) trained on 239,854 user-days, evaluated chronologically without target leakage.
 - **Authoritative 20-Feature Schema**: Daily multi-channel aggregation across logons, USB connections, file transfers, email communications, and web browsing.
 - **Real-Time SOC Alerting**: WebSocket channel delivering alerts to connected analysts in $< 10$ milliseconds.
 - **SOC Case Management**: Full incident lifecycle (`OPEN` $\to$ `INVESTIGATING` $\to$ `RESOLVED` $\to$ `CLOSED`) with sequential IDs (`CASE-0001`), atomic timeline audit trails, and analyst resolution statements.
@@ -49,8 +49,8 @@ flowchart TD
     end
 
     subgraph ML["2. Anomaly Detection"]
-        Vector --> Scaler["RobustScaler<br/>(Median / IQR)"]
-        Scaler --> IF["Isolation Forest Primary Model<br/>(150 Trees, Contamination 1.5%)"]
+        Vector --> IF["Isolation Forest Primary Model<br/>(200 Trees, Scale-Invariant, 1.5% Contamination)"]
+        Vector -.->|"Baseline / Diagnostics"| Scaler["RobustScaler<br/>(Median / IQR)"]
         IF --> Score["Anomaly Score (0 - 100)<br/>Severity: Low / Med / High / Critical"]
     end
 
@@ -137,10 +137,12 @@ Evaluated on the **CERT Insider Threat r4.2** dataset (330,452 user-days across 
 
 | Metric | Measured Value | Significance |
 | :--- | :--- | :--- |
-| **ROC-AUC** | **0.8215** | Strong global discriminative ability across all possible cutoffs |
-| **PR-AUC** | **0.00467** | **3.2x lift** over random guessing (base prevalence: 0.145%) |
+| **ROC-AUC** | **0.8215** | Strong anomaly ranking across extreme CERT class imbalance (<0.01% overall threats) |
+| **PR-AUC** | **0.00467** | **3.2x lift** over random guessing (test observable prevalence: 0.145%) |
 | **False Positive Rate** | **1.44%** | Stable false-positive rate at default 1.5% contamination |
 | **Inference Latency** | **16.42 ms** | Real-time capable single-vector inference speed |
+
+> **Evaluation Metrics Note**: Across extreme CERT class imbalance (`<0.01%` overall threat prevalence across raw event logs), the **ROC-AUC of `0.8215`** reflects strong anomaly ranking—consistently ordering true insider threats near the top of analyst review queues. Because `IsolationForest` produces non-probabilistic path-depth severity indices under severe skew, SOC triage operates using **calibrated top-percentile anomaly thresholds** (`contamination = 0.015`, `CRITICAL >= 80`, `HIGH >= 65`) rather than a naive `0.5` binary classification cutoff.
 
 *For complete evaluation details, see [docs/ml_evaluation.md](docs/ml_evaluation.md).*
 
@@ -156,7 +158,7 @@ Evaluated on the **CERT Insider Threat r4.2** dataset (330,452 user-days across 
 ### Step 1: Clone and Configure Environment
 ```bash
 git clone <repo-url>
-cd "insider threat detection"
+cd insider-threat-detection
 
 # Copy configuration template
 cp .env.example .env

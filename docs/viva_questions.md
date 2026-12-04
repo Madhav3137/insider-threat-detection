@@ -42,7 +42,7 @@
 **Answer**: Telemetry is inherently temporal. Random shuffling or standard K-fold cross-validation leaks future employee habits into past predictions (temporal look-ahead leakage). A strict chronological split (2010 for training, early 2011 for validation, spring 2011 for testing) replicates realistic enterprise deployment.
 
 ### Q11: What is ROC-AUC, and what was your measured score?
-**Answer**: ROC-AUC measures the Area Under the Receiver Operating Characteristic curve across all decision thresholds. SentinelAI achieved an empirical ROC-AUC of **0.8215** on the holdout test set (45,460 user-days), demonstrating strong discriminative ranking power.
+**Answer**: ROC-AUC measures the Area Under the Receiver Operating Characteristic curve across all decision thresholds. SentinelAI achieved an empirical ROC-AUC of **0.8215** on the holdout test set (45,460 user-days), reflecting strong anomaly ranking across extreme CERT class imbalance (`<0.01%` overall threat prevalence across telemetry logs; `0.145%` test observable prevalence). Because `IsolationForest` produces tree-depth anomaly scores rather than calibrated class probabilities, operational SOC triage uses **calibrated top-percentile anomaly thresholds** (`contamination=0.015`, `CRITICAL >= 80`, `HIGH >= 65`) rather than a naive `0.5` binary classification cutoff.
 
 ### Q12: What is PR-AUC?
 **Answer**: PR-AUC (Precision-Recall Area Under the Curve) evaluates performance on highly imbalanced data by plotting Precision against Recall. In our test set, PR-AUC was **0.00467** against a baseline prevalence of 0.00145, representing a **3.2x lift over random guessing**.

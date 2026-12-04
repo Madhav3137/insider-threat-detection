@@ -37,12 +37,12 @@ The model was instantiated and fitted with the following configuration:
 ```json
 {
   "model_type": "IsolationForest",
-  "n_estimators": 150,
+  "n_estimators": 200,
   "contamination": 0.015,
   "max_samples": 256,
   "random_state": 42,
   "bootstrap": false,
-  "scaling": "RobustScaler"
+  "auxiliary_scaler": "RobustScaler (fitted for diagnostics; inference is scale-invariant)"
 }
 ```
 
@@ -58,10 +58,11 @@ All metrics reported below are empirically measured values recorded in `reports/
 ### Global Discriminative Performance
 
 - **ROC-AUC**: **0.8215**  
-  *Interpretation*: The model demonstrates strong overall ranking ability across all possible classification thresholds. A randomly selected malicious user-day has an 82.15% probability of receiving a higher anomaly score than a randomly selected benign user-day.
+  *Interpretation*: The **ROC-AUC of 0.8215** reflects strong anomaly ranking across extreme CERT class imbalance (`<0.01%` overall threats across event telemetry; `0.145%` test observable user-days). A randomly selected malicious user-day has an 82.15% probability of receiving a higher anomaly score than a randomly selected benign user-day.
 - **PR-AUC (Precision-Recall AUC)**: **0.00467**  
   *Baseline Random Prevalence*: **0.00145** (0.145%)  
   *Interpretation*: While mathematically low in absolute terms due to the extreme 1:688 class imbalance, the model achieves a **3.2x lift over random guessing**.
+- **Operational Thresholding Policy**: Because Isolation Forest outputs tree-depth anomaly scores under severe skew rather than calibrated class probabilities, **SOC triage uses calibrated top-percentile anomaly thresholds** (`contamination = 0.015`, `CRITICAL >= 80`, `HIGH >= 65`) rather than a naive `0.5` binary classification cutoff.
 
 ### Classification Performance at Default Contamination (1.5%) Threshold
 

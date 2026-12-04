@@ -18,8 +18,8 @@ flowchart TD
 
     %% Machine Learning Inference
     subgraph S2["2. Machine Learning Anomaly Detection"]
-        V20 --> Scaler["RobustScaler<br/>(Median / IQR Normalization)"]
-        Scaler --> IF["Isolation Forest Primary Model<br/>(150 Trees, Unsupervised)"]
+        V20 --> IF["Isolation Forest Primary Model<br/>(200 Trees, Scale-Invariant, Unsupervised)"]
+        V20 -.->|"Baseline / Diagnostics"| Scaler["RobustScaler<br/>(Median / IQR Normalization)"]
         IF --> Score["Raw Decision Score [-0.5, +0.5]<br/>Normalized Anomaly Score [0-100]<br/>Severity Tier (Low/Med/High/Critical)"]
     end
 

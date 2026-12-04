@@ -61,7 +61,7 @@
 ---
 
 ### Slide 8: Isolation Forest Anomaly Detection
-- Unsupervised tree ensemble (150 trees, max samples 256, contamination 1.5%).
+- Unsupervised tree ensemble (200 trees, max samples 256, contamination 1.5%).
 - Recursively isolates outliers; anomalies exhibit significantly shorter average path lengths.
 - Scores normalized into 0–100 scale categorized into Low, Medium, High, and Critical severity tiers.
 

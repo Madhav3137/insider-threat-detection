@@ -140,7 +140,7 @@ Where $s_{\min} = 0.343017$ and $s_{\max} = 0.772058$.
   - False Negatives (FN): `66`
 
 > [!NOTE]
-> **Cybersecurity Engineering Reality**: In real-world SOC environments with extreme class imbalance ($< 0.15\%$ ground truth), unsupervised anomaly detection serves as a **ranking and triage filter**, not an autonomous binary decision-maker. An ROC-AUC of 0.8215 ensures high-risk profiles are prioritized for human investigation and LLM-assisted threat reasoning.
+> **Cybersecurity Engineering Reality**: In real-world SOC environments with extreme CERT class imbalance (`< 0.01%` overall threat prevalence across raw event logs; `0.145%` observable positives in the holdout test split), unsupervised anomaly detection serves as a **ranking and triage filter**, not an autonomous binary decision-maker. An **ROC-AUC of 0.8215** reflects strong anomaly ranking across all operating points, and SOC triage operates on **calibrated top-percentile anomaly thresholds** (`contamination=0.015` / `CRITICAL >= 80`, `HIGH >= 65`) rather than a naive `0.5` binary classification cutoff.
 
 ---
 
@@ -247,27 +247,27 @@ Executed via `npm run build` in `frontend/`:
 
 ### 2. Backend Startup
 ```bash
-cd "/Users/madhavkansal/Documents/insider threat detection"
+cd insider-threat-detection
 source .venv/bin/activate
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
 ```
 API Documentation will be available at: `http://localhost:8000/docs`.
 
 ### 3. Frontend Startup
 ```bash
-cd "/Users/madhavkansal/Documents/insider threat detection/frontend"
+cd insider-threat-detection/frontend
 npm run dev
 ```
 Dashboard will be available at: `http://localhost:5173`.
 
 ### 4. Running the Complete Test Suite
 ```bash
-cd "/Users/madhavkansal/Documents/insider threat detection"
+cd insider-threat-detection
 .venv/bin/pytest tests/ -v
 ```
 
 ### 5. Building the Production Frontend
 ```bash
-cd "/Users/madhavkansal/Documents/insider threat detection/frontend"
+cd insider-threat-detection/frontend
 npm run build
 ```

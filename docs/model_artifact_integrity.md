@@ -12,7 +12,7 @@ To guarantee reproducibility and ensure that the machine learning models have no
 
 | Artifact Path | SHA-256 Cryptographic Hash | Size | Description |
 | :--- | :--- | :--- | :--- |
-| `models/isolation_forest_primary.joblib` | `8fa9383c173f6ba563a07abec769a0bda484ca35b2e9374cf14d3781aa85fbfd` | ~4.7 MB | Trained Scikit-Learn Isolation Forest model ensemble (150 trees) |
+| `models/isolation_forest_primary.joblib` | `8fa9383c173f6ba563a07abec769a0bda484ca35b2e9374cf14d3781aa85fbfd` | ~4.7 MB | Trained Scikit-Learn Isolation Forest model ensemble (200 trees) |
 | `models/scaler.joblib` | `08f1e1264165b7d519f3f2606e65977f0dd641989f7372c28acff12078ddf140` | ~1.4 KB | Trained Scikit-Learn RobustScaler preprocessor |
 | `models/model_metadata.json` | `d694b3d3fb6ea0bb47e883ba26374cd59b310dca9ad099128d942a0fa87517d1` | ~980 B | Hyperparameters, training metrics, and feature list definition |
 

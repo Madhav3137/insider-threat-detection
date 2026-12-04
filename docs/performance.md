@@ -13,7 +13,7 @@ All measurements recorded below reflect actual, un-fabricated timings measured d
 | Operation / Subsystem | Measured Latency | HTTP Status | Notes |
 | :--- | :--- | :--- | :--- |
 | **System Health Check (`/health`)** | **24.00 ms** | 200 OK | Performs end-to-end database ping and service checks |
-| **ML Inference (`DetectionService`)** | **16.42 ms** | N/A (Direct) | Vector scaling via RobustScaler + 150-tree Isolation Forest traversal |
+| **ML Inference (`DetectionService`)** | **16.42 ms** | N/A (Direct) | Unscaled 20-feature 200-tree Isolation Forest traversal (scale-invariant) |
 | **RAG Vector Similarity Search (`/rag/search`)** | **9.22 ms** | 200 OK | TF-IDF vocabulary matrix projection across 37 chunks (2,076 terms) |
 | **Cases Listing API (`GET /cases?limit=20`)** | **5.73 ms** | 200 OK | Indexed collection scan with timeline/alert reference aggregation |
 | **Alerts Listing API (`GET /alerts?limit=20`)** | **3.03 ms** | 200 OK | Indexed collection scan with severity sorting |

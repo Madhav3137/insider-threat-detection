@@ -70,13 +70,13 @@ flowchart TD
 
 1. **Algorithm**: `sklearn.ensemble.IsolationForest` (unsupervised tree ensemble).
 2. **Parameters**:
-   - `n_estimators`: 150
+   - `n_estimators`: 200
    - `contamination`: 0.015 (1.5%)
    - `max_samples`: 256
    - `random_state`: 42
    - `bootstrap`: False
 3. **Input Dimensionality**: Exactly 20 behavioral features aggregated per user-day.
-4. **Pre-processing**: `sklearn.preprocessing.RobustScaler` (median-centered, interquartile range scaling) to mitigate extreme behavioral skew without distortion.
+4. **Pre-processing & Scale-Invariance**: `IsolationForest` decision trees are scale-invariant under monotonic transformations, so inference operates directly on the 20 raw behavioral features; `sklearn.preprocessing.RobustScaler` is fitted alongside for auxiliary baseline/dispersion diagnostics.
 5. **Output**:
    - Raw decision score: Decision function value $[-0.5, +0.5]$.
    - Anomaly Flag: `True` if raw score is below threshold; `False` otherwise.

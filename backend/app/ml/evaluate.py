@@ -4,6 +4,14 @@ Evaluates the primary 20-feature Isolation Forest model on the test period
 (2011-03-03 to 2011-05-17) against CERT Release 4.2 true positive ground truth,
 generates top 50 anomalous audits with behavioral deviation breakdowns, plots
 confusion matrix, and conducts the secondary 22-feature ablation comparison.
+
+Evaluation Metrics Note:
+    In the CERT benchmark, malicious events exhibit extreme class imbalance
+    (<0.01% overall event prevalence; 0.145% holdout test observable user-days).
+    The measured ROC-AUC of 0.8215 reflects strong anomaly ranking ability across
+    this skew, while operational SOC triage uses calibrated top-percentile
+    anomaly thresholds (contamination=0.015 and CRITICAL/HIGH severity tiers)
+    rather than a naive 0.5 binary classification cutoff.
 """
 
 import os
@@ -437,7 +445,7 @@ The table below shows the highest-scoring anomalous user-days from [`reports/top
 
 In enterprise cybersecurity SOC environments, **unsupervised anomaly detection models are intended as ranking and prioritization filters, not autonomous binary deciders**. 
 
-With an ROC-AUC of **0.8215**, the model successfully concentrates genuine malicious risk into the upper deciles of human review queues. In Phase 5 and 6, this ranking directly feeds the SOC dashboard and triggers the **Google Gemini Generative AI agent** to perform root-cause explanation on high-scoring incidents.
+With an ROC-AUC of **0.8215**, the model demonstrates strong anomaly ranking across extreme CERT class imbalance (`<0.01%` overall threats across telemetry logs; `0.145%` observable positives in the test split), concentrating genuine risk into the upper tail of review queues. Consequently, **SOC triage relies on calibrated top-percentile anomaly thresholds** (`contamination=0.015` / top severity bands) rather than a naive `0.5` binary classification cutoff. In Phases 5 and 6, this ranking directly feeds the SOC dashboard and triggers the **Google Gemini Generative AI agent** to perform root-cause explanation on high-scoring incidents.
 """
     with open(output_md, "w", encoding="utf-8") as f:
         f.write(md_content)

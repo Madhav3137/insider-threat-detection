@@ -89,7 +89,7 @@ Feature engineering maps telemetry directly to the exact 20 production features 
 
 ## 4. Machine Learning & Inference Pipeline
 
-1. **Scaler Application**: Features are scaled using `models/scaler.joblib` (`RobustScaler`).
+1. **Scale-Invariant Input Vector**: Extracted 20-feature user-day profiles are passed directly to `IsolationForest` (decision trees are scale-invariant; `models/scaler.joblib` is retained for auxiliary baseline/distance diagnostics).
 2. **Isolation Forest Evaluation**:
    - Model artifact: `models/isolation_forest_primary.joblib`.
    - Algorithm: Unsupervised `IsolationForest(n_estimators=200, contamination=0.015, random_state=42)`.

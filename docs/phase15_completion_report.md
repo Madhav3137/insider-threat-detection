@@ -23,7 +23,7 @@ Phase 15 represents the final hardening, empirical evaluation, cryptographic ver
 ## A. System Audit Results
 
 A full-stack audit across all 15 operational subsystems was executed:
-1. **Machine Learning Pipeline**: The 150-tree Isolation Forest and RobustScaler artifacts loaded cleanly and produced consistent, deterministic anomaly scores on empirical CERT user-day vectors.
+1. **Machine Learning Pipeline**: The 200-tree Isolation Forest and RobustScaler artifacts loaded cleanly and produced consistent, deterministic anomaly scores on empirical CERT user-day vectors.
 2. **Data Ingestion**: Multi-channel event parsing (`logon`, `device`, `file`, `email`, `http`) aggregates into 24-hour daily profiles per user.
 3. **API Layer**: 32 FastAPI endpoints across 11 modular route files validated with Pydantic typing and custom error formatting.
 4. **Database Subsystem**: MongoDB collections (`users`, `alerts`, `cases`, `case_counters`, `case_investigation_briefs`, `user_day_features`, `rag_documents`, `rag_chunks`) indexed with unique and compound keys.

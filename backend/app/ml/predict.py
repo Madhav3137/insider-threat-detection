@@ -1,8 +1,16 @@
 """Inference and Scoring Module for Primary Isolation Forest.
 
-Loads trained Isolation Forest and produces bounded non-probabilistic
+Loads the trained Isolation Forest and produces bounded non-probabilistic
 anomaly scores (0-100), binary classification flags, and feature
 deviation breakdowns against training population baselines.
+
+Note on feature scaling:
+    ``IsolationForest`` builds axis-aligned random decision trees whose
+    partitioning is invariant to monotonic per-feature linear scaling. Both
+    training (``train.py``) and inference (``predict_dataframe``) operate on
+    the unscaled 20-feature vector so tree thresholds stay consistent; the
+    bundled ``RobustScaler`` artifact and ``scale_features()`` helper are
+    preserved for auxiliary diagnostics and downstream distance-based methods.
 """
 
 import os
@@ -67,7 +75,12 @@ class InsiderThreatPredictor:
         )
 
     def scale_features(self, df: pd.DataFrame) -> Optional[np.ndarray]:
-        """Scales the 20 primary features using the fitted RobustScaler."""
+        """Scales the 20 primary features using the fitted RobustScaler.
+
+        Provided for auxiliary distance-based diagnostics and backward
+        compatibility; deliberately omitted in ``predict_dataframe()`` because
+        Isolation Forest decision trees are invariant to monotonic linear scaling.
+        """
         if self.scaler is not None:
             missing_cols = [c for c in self.feature_names if c not in df.columns]
             if missing_cols:
@@ -86,6 +99,9 @@ class InsiderThreatPredictor:
         if missing_cols:
             raise ValueError(f"Input DataFrame is missing required features: {missing_cols}")
 
+        # Pass unscaled features to match train.py: scale_features() is intentionally
+        # omitted here because Isolation Forest decision trees split on raw value
+        # ordering and are mathematically scale-invariant under RobustScaler.
         X = df[self.feature_names].copy()
 
         # 1. Raw decision: -1 (anomaly) or 1 (normal)
