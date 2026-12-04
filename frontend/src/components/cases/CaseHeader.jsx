@@ -76,7 +76,11 @@ export default function CaseHeader({ caseData, onOpenAssignModal, isAnalyst }) {
             <SeverityBadge severity={caseData.severity} />
             <PriorityBadge priority={caseData.priority} />
             <StatusBadge status={caseData.status} />
-            <SourceBadge source={caseData.source} isSimulated={caseData.is_simulated} />
+            <SourceBadge
+              source={caseData.source}
+              isSimulated={caseData.is_simulated}
+              relatedAlertCount={(caseData.related_alert_ids || []).length}
+            />
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-100 font-mono tracking-tight">
             {caseData.title}

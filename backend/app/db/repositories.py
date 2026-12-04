@@ -43,6 +43,11 @@ class AlertRepository:
             doc["_id"] = str(doc["_id"])
         elif "alert_id" not in doc:
             doc["alert_id"] = ""
+        is_anom = doc.get("is_anomaly")
+        if is_anom is False and not doc.get("alert_type"):
+            doc["alert_type"] = "INFORMATIONAL_OBSERVATION"
+        elif is_anom is True and not doc.get("alert_type"):
+            doc["alert_type"] = "ANOMALY_ALERT"
         return doc
 
     async def create_or_update_alert(self, alert_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -53,6 +58,10 @@ class AlertRepository:
         user_id = alert_data["user_id"]
         date = alert_data["date"]
         model_version = alert_data.get("model_version", "v1.0-primary-20feat")
+        is_anomaly = bool(alert_data.get("is_anomaly", False))
+        alert_type = alert_data.get("alert_type") or (
+            "ANOMALY_ALERT" if is_anomaly else "INFORMATIONAL_OBSERVATION"
+        )
 
         query = {
             "user_id": user_id,
@@ -73,7 +82,8 @@ class AlertRepository:
                 "model_version": model_version,
                 "anomaly_score": float(alert_data.get("anomaly_score", 0.0)),
                 "severity": alert_data.get("severity", "LOW"),
-                "is_anomaly": bool(alert_data.get("is_anomaly", True)),
+                "is_anomaly": is_anomaly,
+                "alert_type": alert_type,
                 "features": alert_data.get("features", {}),
                 "behavioral_deviations": alert_data.get("behavioral_deviations", []),
                 "updated_at": now,
@@ -91,12 +101,38 @@ class AlertRepository:
             update_doc["$set"]["user_type"] = alert_data["user_type"]
         if "source" in alert_data:
             update_doc["$set"]["source"] = alert_data["source"]
+        if "summary_reason" in alert_data and alert_data["summary_reason"]:
+            update_doc["$set"]["summary_reason"] = alert_data["summary_reason"]
+        if "detection_id" in alert_data and alert_data["detection_id"]:
+            update_doc["$set"]["detection_id"] = alert_data["detection_id"]
+        if "ingestion_id" in alert_data and alert_data["ingestion_id"]:
+            update_doc["$set"]["ingestion_id"] = alert_data["ingestion_id"]
 
+        existing_doc = await collection.find_one(query)
         result = await collection.update_one(query, update_doc, upsert=True)
         saved_doc = await collection.find_one(query)
-        if saved_doc is not None:
-            return self._format_doc(saved_doc)
-        return self._format_doc(alert_data)
+
+        if result.upserted_id is not None or existing_doc is None:
+            upsert_action = "inserted"
+        else:
+            meaningful_changed = any([
+                round(float(existing_doc.get("anomaly_score", 0.0)), 6)
+                != round(float(alert_data.get("anomaly_score", 0.0)), 6),
+                existing_doc.get("severity", "LOW") != alert_data.get("severity", "LOW"),
+                bool(existing_doc.get("is_anomaly", False)) != is_anomaly,
+                existing_doc.get("alert_type") != alert_type,
+                (existing_doc.get("features") or {}) != (alert_data.get("features") or {}),
+                (existing_doc.get("behavioral_deviations") or []) != (alert_data.get("behavioral_deviations") or []),
+                bool("summary_reason" in alert_data and alert_data["summary_reason"] and existing_doc.get("summary_reason") != alert_data["summary_reason"]),
+                bool("scenario" in alert_data and existing_doc.get("scenario") != alert_data.get("scenario")),
+                bool("incident_brief" in alert_data and alert_data["incident_brief"] and existing_doc.get("incident_brief") != alert_data["incident_brief"]),
+            ])
+            upsert_action = "updated" if meaningful_changed else "unchanged"
+
+        formatted = self._format_doc(saved_doc) if saved_doc is not None else self._format_doc(alert_data)
+        if formatted is not None:
+            formatted["_upsert_action"] = upsert_action
+        return formatted
 
     async def get_alerts(
         self,
@@ -105,6 +141,7 @@ class AlertRepository:
         user_id: Optional[str] = None,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
+        is_anomaly: Optional[bool] = None,
         page: int = 1,
         limit: int = 20,
     ) -> Tuple[List[Dict[str, Any]], int]:
@@ -116,6 +153,8 @@ class AlertRepository:
             query["status"] = status.upper()
         if severity:
             query["severity"] = severity.upper()
+        if is_anomaly is not None:
+            query["is_anomaly"] = is_anomaly
         if user_id:
             query["user_id"] = {"$regex": f"^{user_id.strip()}", "$options": "i"}
         if start_date or end_date:
@@ -180,6 +219,8 @@ class AlertRepository:
         if total == 0:
             return {
                 "total_alerts": 0,
+                "anomaly_alerts": 0,
+                "informational_observations": 0,
                 "open_alerts": 0,
                 "investigating_alerts": 0,
                 "resolved_alerts": 0,
@@ -231,8 +272,13 @@ class AlertRepository:
             "$and": [cert_query, {"is_anomaly": True}]
         })
 
+        anomaly_total = await collection.count_documents({"is_anomaly": True})
+        informational_total = await collection.count_documents({"is_anomaly": False})
+
         return {
             "total_alerts": total,
+            "anomaly_alerts": anomaly_total,
+            "informational_observations": informational_total,
             "open_alerts": status_counts.get("OPEN", 0),
             "investigating_alerts": status_counts.get("INVESTIGATING", 0),
             "resolved_alerts": status_counts.get("RESOLVED", 0),
@@ -617,6 +663,9 @@ class CaseRepository:
         if formatted.get("resolution") and isinstance(formatted["resolution"].get("resolved_at"), datetime):
             formatted["resolution"]["resolved_at"] = formatted["resolution"]["resolved_at"].isoformat()
 
+        if not isinstance(formatted.get("investigation_checklist"), dict):
+            formatted["investigation_checklist"] = {}
+
         return formatted
 
     async def generate_next_case_id(self, date_obj: Optional[datetime] = None) -> str:
@@ -698,16 +747,33 @@ class CaseRepository:
             query["assigned_to.user_id"] = assigned_user_id
         if affected_user_id:
             query["affected_user_ids"] = affected_user_id
+        and_clauses: List[Dict[str, Any]] = []
         if source:
-            query["source"] = source.upper()
+            norm_source = source.strip().upper()
+            if norm_source == "CERT":
+                and_clauses.append({"source": "CERT", "related_alert_ids.0": {"$exists": True}})
+            elif norm_source == "MANUAL":
+                and_clauses.append({
+                    "$or": [
+                        {"source": "MANUAL"},
+                        {"source": "CERT", "related_alert_ids.0": {"$exists": False}},
+                    ]
+                })
+            else:
+                and_clauses.append({"source": norm_source})
 
         if search:
             q = search.strip()
-            query["$or"] = [
-                {"case_id": {"$regex": q, "$options": "i"}},
-                {"title": {"$regex": q, "$options": "i"}},
-                {"affected_user_ids": {"$regex": q, "$options": "i"}},
-            ]
+            and_clauses.append({
+                "$or": [
+                    {"case_id": {"$regex": q, "$options": "i"}},
+                    {"title": {"$regex": q, "$options": "i"}},
+                    {"affected_user_ids": {"$regex": q, "$options": "i"}},
+                ]
+            })
+
+        if and_clauses:
+            query["$and"] = and_clauses
 
         total = await collection.count_documents(query)
         skip = (page - 1) * limit
@@ -737,6 +803,42 @@ class CaseRepository:
         res = await collection.find_one_and_update(
             {"case_id": case_id},
             {"$set": update_fields},
+            return_document=pymongo.ReturnDocument.AFTER,
+        )
+        return self._format_doc(res)
+
+    async def update_checklist_item(
+        self, case_id: str, step_key: str, item_doc: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically persists a single checklist step completion state against a case document."""
+        collection = self._get_collection()
+        now = datetime.now(timezone.utc).isoformat()
+        res = await collection.find_one_and_update(
+            {"case_id": case_id},
+            {
+                "$set": {
+                    f"investigation_checklist.{step_key}": item_doc,
+                    "updated_at": now,
+                }
+            },
+            return_document=pymongo.ReturnDocument.AFTER,
+        )
+        return self._format_doc(res)
+
+    async def replace_checklist(
+        self, case_id: str, checklist_map: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically replaces the entire persisted investigation checklist map for a case."""
+        collection = self._get_collection()
+        now = datetime.now(timezone.utc).isoformat()
+        res = await collection.find_one_and_update(
+            {"case_id": case_id},
+            {
+                "$set": {
+                    "investigation_checklist": checklist_map,
+                    "updated_at": now,
+                }
+            },
             return_document=pymongo.ReturnDocument.AFTER,
         )
         return self._format_doc(res)
@@ -852,9 +954,41 @@ class CaseRepository:
                     "high_cases": {"$sum": {"$cond": [{"$eq": ["$severity", "HIGH"]}, 1, 0]}},
                     "medium_cases": {"$sum": {"$cond": [{"$eq": ["$severity", "MEDIUM"]}, 1, 0]}},
                     "low_cases": {"$sum": {"$cond": [{"$eq": ["$severity", "LOW"]}, 1, 0]}},
-                    "real_cases": {"$sum": {"$cond": [{"$eq": ["$source", "CERT"]}, 1, 0]}},
+                    "real_cases": {
+                        "$sum": {
+                            "$cond": [
+                                {
+                                    "$and": [
+                                        {"$eq": ["$source", "CERT"]},
+                                        {"$gt": [{"$size": {"$ifNull": ["$related_alert_ids", []]}}, 0]},
+                                    ]
+                                },
+                                1,
+                                0,
+                            ]
+                        }
+                    },
                     "simulated_cases": {"$sum": {"$cond": [{"$eq": ["$source", "SIMULATOR"]}, 1, 0]}},
                     "mixed_cases": {"$sum": {"$cond": [{"$eq": ["$source", "MIXED"]}, 1, 0]}},
+                    "manual_cases": {
+                        "$sum": {
+                            "$cond": [
+                                {
+                                    "$or": [
+                                        {"$eq": ["$source", "MANUAL"]},
+                                        {
+                                            "$and": [
+                                                {"$eq": ["$source", "CERT"]},
+                                                {"$eq": [{"$size": {"$ifNull": ["$related_alert_ids", []]}}, 0]},
+                                            ]
+                                        },
+                                    ]
+                                },
+                                1,
+                                0,
+                            ]
+                        }
+                    },
                 }
             }
         ]
@@ -878,6 +1012,7 @@ class CaseRepository:
                 "CERT": doc.get("real_cases", 0),
                 "SIMULATOR": doc.get("simulated_cases", 0),
                 "MIXED": doc.get("mixed_cases", 0),
+                "MANUAL": doc.get("manual_cases", 0),
             }
             return doc
         return {
@@ -893,9 +1028,10 @@ class CaseRepository:
             "real_cases": 0,
             "simulated_cases": 0,
             "mixed_cases": 0,
+            "manual_cases": 0,
             "by_status": {"OPEN": 0, "INVESTIGATING": 0, "RESOLVED": 0, "CLOSED": 0},
             "by_severity": {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0},
-            "by_source": {"CERT": 0, "SIMULATOR": 0, "MIXED": 0},
+            "by_source": {"CERT": 0, "SIMULATOR": 0, "MIXED": 0, "MANUAL": 0},
         }
 
     async def delete_simulated_cases(self) -> int:

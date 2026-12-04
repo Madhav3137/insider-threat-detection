@@ -780,3 +780,772 @@ def test_websocket_event_broadcasts(client):
         client.post(f"/api/v1/cases/{case_id}/notes", json={"text": "Note broadcast test"}, headers=headers)
         assert mock_broadcast.called
         assert mock_broadcast.call_args[0][0]["type"] == "CASE_NOTE_ADDED"
+
+
+# -----------------------------------------------------------------------------
+# 27-30: Data-Integrity & Provenance Attribution Regressions
+# -----------------------------------------------------------------------------
+def test_27_manual_unlinked_case_is_not_labeled_cert(client):
+    """Unlinked manual cases must be classified MANUAL, never CERT."""
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    res = client.post(
+        "/api/v1/cases",
+        json={"title": "Manual Triage Without Alerts", "severity": "MEDIUM", "priority": "HIGH"},
+        headers=headers,
+    )
+    assert res.status_code == 201
+    case = res.json()
+    assert case["source"] == "MANUAL"
+    assert case["is_simulated"] is False
+    assert case["related_alert_ids"] == []
+    assert case["affected_user_ids"] == []
+    assert case["timeline"][0]["metadata"]["initial_alerts_count"] == 0
+    assert case["timeline"][0]["metadata"]["source"] == "MANUAL"
+
+
+def test_28_cert_provenance_and_unverified_alert_segregation(client):
+    """CERT source requires verified CERT alert provenance; unlinking reverts to MANUAL."""
+    import pymongo
+    from app.core.config import settings
+
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    # Real CERT alert created via ingestion pipeline preserves detection/ingestion provenance
+    cert_alert = create_cert_alert(client, headers)
+    cert_alert_id = cert_alert["alert_id"]
+    case_res = client.post(f"/api/v1/alerts/{cert_alert_id}/case", json={}, headers=headers)
+    assert case_res.status_code == 201
+    cert_case = case_res.json()
+    assert cert_case["source"] == "CERT"
+    assert cert_alert_id in cert_case["related_alert_ids"]
+    assert cert_alert["user_id"] in cert_case["affected_user_ids"]
+    meta = cert_case["timeline"][0]["metadata"]
+    assert cert_alert_id in meta["related_alert_ids"]
+    assert len(meta["originating_detection_ids"]) >= 1
+    assert len(meta["originating_ingestion_ids"]) >= 1
+
+    # Unlinking the sole alert reverts the case source to MANUAL rather than CERT
+    unlink_res = client.delete(
+        f"/api/v1/cases/{cert_case['case_id']}/alerts/{cert_alert_id}",
+        headers=headers,
+    )
+    assert unlink_res.status_code == 200
+    assert unlink_res.json()["source"] == "MANUAL"
+    assert unlink_res.json()["related_alert_ids"] == []
+
+    # Unprovenanced alert (no source/user_type/detection_id/ingestion_id) cannot claim CERT
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        unverified_id = str(
+            mongo_client[settings.MONGODB_DATABASE]["anomaly_alerts"].insert_one({
+                "user_id": "UNVERIFIED_USR",
+                "date": "2011-05-01",
+                "anomaly_score": 70.0,
+                "severity": "HIGH",
+                "status": "OPEN",
+            }).inserted_id
+        )
+    finally:
+        mongo_client.close()
+
+    unverified_case_res = client.post(
+        "/api/v1/cases",
+        json={"title": "Unverified Alert Case", "related_alert_ids": [unverified_id]},
+        headers=headers,
+    )
+    assert unverified_case_res.status_code == 201
+    assert unverified_case_res.json()["source"] == "MANUAL"
+
+
+def test_29_invalid_alert_reference_rejected(client):
+    """Nonexistent alert IDs must return 400 and never create a silent CERT case."""
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    bad_res = client.post(
+        "/api/v1/cases",
+        json={"title": "Invalid Alert Link Case", "related_alert_ids": ["NONEXISTENT_ALERT_999"]},
+        headers=headers,
+    )
+    assert bad_res.status_code == 400
+
+
+def test_30_legacy_unlinked_cert_case_normalized_to_manual_on_read(client):
+    """Historical DB docs with source='CERT' and empty related_alert_ids must not read as CERT."""
+    import pymongo
+    from app.core.config import settings
+
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    legacy_case_id = f"CASE-LEGACY-{uuid.uuid4().hex[:6]}"
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        mongo_client[settings.MONGODB_DATABASE]["cases"].insert_one({
+            "case_id": legacy_case_id,
+            "title": "Legacy Empty CERT Case",
+            "description": "",
+            "severity": "MEDIUM",
+            "status": "OPEN",
+            "priority": "HIGH",
+            "assigned_to": None,
+            "created_by": {"user_id": "USR_1A59625E", "email": "admin@sentinel.ai", "name": "Admin", "role": "ADMIN"},
+            "related_alert_ids": [],
+            "affected_user_ids": [],
+            "source": "CERT",
+            "is_simulated": False,
+            "tags": [],
+            "notes": [],
+            "timeline": [],
+            "resolution": None,
+            "created_at": "2026-12-04T10:48:16.292952+00:00",
+            "updated_at": "2026-12-04T10:48:16.292952+00:00",
+        })
+    finally:
+        mongo_client.close()
+
+    detail_res = client.get(f"/api/v1/cases/{legacy_case_id}", headers=headers)
+    assert detail_res.status_code == 200
+    assert detail_res.json()["source"] == "MANUAL"
+
+    stats_res = client.get("/api/v1/cases/stats", headers=headers)
+    assert stats_res.status_code == 200
+    assert "MANUAL" in stats_res.json()["by_source"]
+
+
+def test_31_case_mutations_preserve_populated_cert_ingestion_alerts(client):
+    """All case mutations return populated related_alerts/alerts_detail in-memory without storing them in MongoDB."""
+    import pymongo
+    from app.core.config import settings
+
+    analyst_tok = get_analyst_token(client)
+    admin_tok = get_admin_token()
+    analyst_hdr = {"Authorization": f"Bearer {analyst_tok}"}
+    admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        alert_oid = str(
+            mongo_client[settings.MONGODB_DATABASE]["anomaly_alerts"].insert_one({
+                "user_id": "EIS0041",
+                "date": "2010-06-15",
+                "anomaly_score": 97.2,
+                "severity": "CRITICAL",
+                "is_anomaly": True,
+                "status": "OPEN",
+                "source": "CERT_INGESTION",
+                "is_simulated": False,
+                "user_type": "CERT",
+            }).inserted_id
+        )
+    finally:
+        mongo_client.close()
+
+    def _assert_populated(case_payload):
+        assert case_payload["source"] == "CERT"
+        for key in ("related_alerts", "alerts_detail"):
+            alerts = case_payload.get(key)
+            assert isinstance(alerts, list) and len(alerts) == 1
+            a = alerts[0]
+            assert a["alert_id"] == alert_oid
+            assert a["user_id"] == "EIS0041"
+            assert a["date"] == "2010-06-15"
+            assert a["anomaly_score"] == 97.2
+            assert a["severity"] == "CRITICAL"
+            assert a["status"] == "OPEN"
+            assert a["source"] == "CERT_INGESTION"
+            assert a["is_simulated"] is False
+
+    # 1. Create from alert (or create_case with related_alert_ids)
+    create_res = client.post(
+        "/api/v1/cases",
+        json={"title": "Populated Mutation Regression", "related_alert_ids": [alert_oid]},
+        headers=analyst_hdr,
+    )
+    assert create_res.status_code == 201
+    case_data = create_res.json()
+    case_id = case_data["case_id"]
+    _assert_populated(case_data)
+
+    # 2. Status change -> INVESTIGATING
+    st_res = client.patch(
+        f"/api/v1/cases/{case_id}/status",
+        json={"status": "INVESTIGATING"},
+        headers=analyst_hdr,
+    )
+    assert st_res.status_code == 200
+    _assert_populated(st_res.json())
+
+    # 3. Assign case
+    as_res = client.patch(
+        f"/api/v1/cases/{case_id}/assign",
+        json={"assigned_to_user_id": "USR_1A59625E"},
+        headers=admin_hdr,
+    )
+    assert as_res.status_code == 200
+    _assert_populated(as_res.json())
+
+    # 4. Append analyst note
+    note_res = client.post(
+        f"/api/v1/cases/{case_id}/notes",
+        json={"text": "Verified CERT telemetry provenance."},
+        headers=analyst_hdr,
+    )
+    assert note_res.status_code == 200
+    _assert_populated(note_res.json())
+
+    # 5. Resolve case
+    res_res = client.post(
+        f"/api/v1/cases/{case_id}/resolve",
+        json={"resolution_type": "CONFIRMED_INCIDENT", "summary": "Confirmed anomalous access."},
+        headers=analyst_hdr,
+    )
+    assert res_res.status_code == 200
+    _assert_populated(res_res.json())
+
+    # 6. Close case
+    cls_res = client.post(f"/api/v1/cases/{case_id}/close", headers=analyst_hdr)
+    assert cls_res.status_code == 200
+    _assert_populated(cls_res.json())
+
+    # 7. Reopen case
+    reopen_res = client.post(
+        f"/api/v1/cases/{case_id}/reopen",
+        json={"reason": "Follow-up investigation requested."},
+        headers=analyst_hdr,
+    )
+    assert reopen_res.status_code == 200
+    _assert_populated(reopen_res.json())
+
+    # Verify derived fields are NOT persisted into MongoDB
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        raw_doc = mongo_client[settings.MONGODB_DATABASE]["cases"].find_one({"case_id": case_id})
+        assert raw_doc is not None
+        assert "related_alerts" not in raw_doc
+        assert "alerts_detail" not in raw_doc
+    finally:
+        mongo_client.close()
+
+
+def test_32_link_duplicate_rejected_and_link_unlink_repopulates(client):
+    """Duplicate alert linking returns 400 safely; link/unlink responses return populated related_alerts."""
+    import pymongo
+    from app.core.config import settings
+
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        cert_oid = str(
+            mongo_client[settings.MONGODB_DATABASE]["anomaly_alerts"].insert_one({
+                "user_id": "CERT_LNK_01",
+                "date": "2010-06-15",
+                "anomaly_score": 88.5,
+                "severity": "HIGH",
+                "is_anomaly": True,
+                "status": "OPEN",
+                "source": "CERT_INGESTION",
+                "is_simulated": False,
+                "user_type": "CERT",
+            }).inserted_id
+        )
+        sim_oid = str(
+            mongo_client[settings.MONGODB_DATABASE]["anomaly_alerts"].insert_one({
+                "user_id": "SIM_LNK_02",
+                "date": "2026-12-04",
+                "anomaly_score": 91.0,
+                "severity": "CRITICAL",
+                "is_anomaly": True,
+                "status": "OPEN",
+                "source": "SIMULATOR",
+                "is_simulated": True,
+                "user_type": "SIMULATED",
+            }).inserted_id
+        )
+    finally:
+        mongo_client.close()
+
+    cr = client.post(
+        "/api/v1/cases",
+        json={"title": "Duplicate & Link Populate Test", "related_alert_ids": [cert_oid]},
+        headers=headers,
+    )
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    # Linking already-linked alert returns 400 without duplicating IDs or alerts
+    dup_res = client.post(f"/api/v1/cases/{case_id}/alerts/{cert_oid}", headers=headers)
+    assert dup_res.status_code == 400
+    assert "already linked" in dup_res.json()["detail"].lower()
+
+    get_res = client.get(f"/api/v1/cases/{case_id}", headers=headers)
+    assert get_res.status_code == 200
+    assert get_res.json()["related_alert_ids"] == [cert_oid]
+    assert len(get_res.json()["related_alerts"]) == 1
+
+    # Link second alert -> response contains both populated alerts and MIXED source
+    lnk_res = client.post(f"/api/v1/cases/{case_id}/alerts/{sim_oid}", headers=headers)
+    assert lnk_res.status_code == 200
+    lnk_data = lnk_res.json()
+    assert lnk_data["source"] == "MIXED"
+    assert len(lnk_data["related_alerts"]) == 2
+    assert {a["source"] for a in lnk_data["related_alerts"]} == {"CERT_INGESTION", "SIMULATOR"}
+
+    # Unlink second alert -> response reverts to CERT and contains only first populated alert
+    unlnk_res = client.delete(f"/api/v1/cases/{case_id}/alerts/{sim_oid}", headers=headers)
+    assert unlnk_res.status_code == 200
+    unlnk_data = unlnk_res.json()
+    assert unlnk_data["source"] == "CERT"
+    assert len(unlnk_data["related_alerts"]) == 1
+    assert unlnk_data["related_alerts"][0]["alert_id"] == cert_oid
+    assert unlnk_data["related_alerts"][0]["source"] == "CERT_INGESTION"
+
+
+def test_33_checklist_persistence_and_lifecycle_preservation(client):
+    """Checklist state persists to MongoDB, survives reads/reloads and case lifecycle mutations."""
+    import pymongo
+    from app.core.config import settings
+
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    cr = client.post(
+        "/api/v1/cases",
+        json={"title": "Checklist Persistence Case", "severity": "MEDIUM", "priority": "HIGH"},
+        headers=headers,
+    )
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+    assert cr.json()["investigation_checklist"] == {}
+
+    # Initial GET checklist is empty
+    g0 = client.get(f"/api/v1/cases/{case_id}/checklist", headers=headers)
+    assert g0.status_code == 200
+    assert g0.json()["case_id"] == case_id
+    assert g0.json()["items"] == {}
+    assert g0.json()["completed_count"] == 0
+
+    # Mark step 0 and step 2 completed
+    p1 = client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": 0, "completed": True, "step_text": "Review workstation endpoint logs."},
+        headers=headers,
+    )
+    assert p1.status_code == 200
+    assert p1.json()["completed_count"] == 1
+    assert p1.json()["items"]["0"]["completed"] is True
+    assert p1.json()["items"]["0"]["step_text"] == "Review workstation endpoint logs."
+    assert p1.json()["items"]["0"]["updated_by"]["email"].startswith("analyst_")
+
+    p2 = client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": 2, "completed": True, "step_text": "Audit domain controller auth logs."},
+        headers=headers,
+    )
+    assert p2.status_code == 200
+    assert p2.json()["completed_count"] == 2
+    assert p2.json()["total_tracked"] == 2
+
+    # Uncheck step 0 -> completed_count decrements cleanly
+    p3 = client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": 0, "completed": False},
+        headers=headers,
+    )
+    assert p3.status_code == 200
+    assert p3.json()["completed_count"] == 1
+    assert p3.json()["items"]["0"]["completed"] is False
+    assert p3.json()["items"]["2"]["completed"] is True
+
+    # Lifecycle mutations (status, note, resolve, close, reopen) must not overwrite checklist
+    assert client.patch(f"/api/v1/cases/{case_id}/status", json={"status": "INVESTIGATING"}, headers=headers).status_code == 200
+    assert client.post(f"/api/v1/cases/{case_id}/notes", json={"text": "Checked AD logs"}, headers=headers).status_code == 200
+    assert client.post(
+        f"/api/v1/cases/{case_id}/resolve",
+        json={"resolution_type": "BENIGN", "summary": "Approved maintenance"},
+        headers=headers,
+    ).status_code == 200
+    assert client.post(f"/api/v1/cases/{case_id}/close", headers=headers).status_code == 200
+    reopen_res = client.post(f"/api/v1/cases/{case_id}/reopen", json={"reason": "Verify logs"}, headers=headers)
+    assert reopen_res.status_code == 200
+    assert reopen_res.json()["investigation_checklist"]["2"]["completed"] is True
+
+    # Verify directly in MongoDB (isolated test DB)
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        db_doc = mongo_client[settings.MONGODB_DATABASE]["cases"].find_one({"case_id": case_id})
+        assert db_doc is not None
+        assert db_doc["investigation_checklist"]["2"]["completed"] is True
+        assert db_doc["investigation_checklist"]["0"]["completed"] is False
+    finally:
+        mongo_client.close()
+
+
+def test_34_checklist_auth_and_rbac_enforcement(client):
+    """Unauthenticated gets 401; VIEWER can read (200) but cannot mutate (403); ANALYST/ADMIN succeed."""
+    analyst_tok = get_analyst_token(client)
+    admin_tok = get_admin_token()
+    viewer_tok = get_viewer_token(client)
+
+    cr = client.post(
+        "/api/v1/cases",
+        json={"title": "Checklist RBAC Test"},
+        headers={"Authorization": f"Bearer {analyst_tok}"},
+    )
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    # Unauthenticated
+    assert client.get(f"/api/v1/cases/{case_id}/checklist").status_code == 401
+    assert client.patch(f"/api/v1/cases/{case_id}/checklist", json={"step_index": 0, "completed": True}).status_code == 401
+
+    # VIEWER: read allowed, write forbidden
+    viewer_hdr = {"Authorization": f"Bearer {viewer_tok}"}
+    assert client.get(f"/api/v1/cases/{case_id}/checklist", headers=viewer_hdr).status_code == 200
+    v_patch = client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": 0, "completed": True},
+        headers=viewer_hdr,
+    )
+    assert v_patch.status_code == 403
+
+    # ADMIN allowed
+    a_patch = client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": 0, "completed": True},
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert a_patch.status_code == 200
+    assert a_patch.json()["items"]["0"]["completed"] is True
+
+
+def test_35_checklist_isolation_between_cases(client):
+    """Toggling checklist steps on one case must never affect another case's checklist."""
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    c1 = client.post("/api/v1/cases", json={"title": "Checklist Case A"}, headers=headers).json()["case_id"]
+    c2 = client.post("/api/v1/cases", json={"title": "Checklist Case B"}, headers=headers).json()["case_id"]
+
+    p1 = client.patch(
+        f"/api/v1/cases/{c1}/checklist",
+        json={"step_index": 0, "completed": True, "step_text": "Case A step"},
+        headers=headers,
+    )
+    assert p1.status_code == 200
+
+    # Case B remains untouched
+    g2 = client.get(f"/api/v1/cases/{c2}/checklist", headers=headers)
+    assert g2.status_code == 200
+    assert g2.json()["items"] == {}
+    assert g2.json()["completed_count"] == 0
+
+    # Update Case B step 1 -> Case A stays untouched with only step 0
+    p2 = client.patch(
+        f"/api/v1/cases/{c2}/checklist",
+        json={"step_index": 1, "completed": True, "step_text": "Case B step"},
+        headers=headers,
+    )
+    assert p2.status_code == 200
+
+    g1 = client.get(f"/api/v1/cases/{c1}/checklist", headers=headers)
+    assert g1.status_code == 200
+    assert list(g1.json()["items"].keys()) == ["0"]
+    assert g1.json()["items"]["0"]["step_text"] == "Case A step"
+
+
+def test_36_checklist_error_handling(client):
+    """Checklist endpoints return 404 for unknown cases, 422 for invalid payloads, and 503 when DB fails."""
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    assert client.get("/api/v1/cases/CASE-NONEXISTENT-9999/checklist", headers=headers).status_code == 404
+    assert client.patch(
+        "/api/v1/cases/CASE-NONEXISTENT-9999/checklist",
+        json={"step_index": 0, "completed": True},
+        headers=headers,
+    ).status_code == 404
+
+    cr = client.post("/api/v1/cases", json={"title": "Checklist Validation Case"}, headers=headers)
+    case_id = cr.json()["case_id"]
+
+    assert client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": -1, "completed": True},
+        headers=headers,
+    ).status_code == 422
+    assert client.patch(
+        f"/api/v1/cases/{case_id}/checklist",
+        json={"step_index": 101, "completed": True},
+        headers=headers,
+    ).status_code == 422
+
+    from app.services.case_service import case_service
+    from app.db.repositories import DatabaseNotAvailableException
+    with patch.object(case_service, "update_checklist_step", side_effect=DatabaseNotAvailableException("DB offline")):
+        res_503 = client.patch(
+            f"/api/v1/cases/{case_id}/checklist",
+            json={"step_index": 0, "completed": True},
+            headers=headers,
+        )
+        assert res_503.status_code == 503
+
+
+def test_37_case_source_filter_consistency_with_stats(client):
+    """Verify source=CERT/MANUAL/SIMULATOR/MIXED filters match get_case_stats and handle legacy unlinked CERT rows."""
+    import pymongo
+    from app.core.config import settings
+
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+    tag = uuid.uuid4().hex[:6]
+
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        db = mongo_client[settings.MONGODB_DATABASE]
+
+        # Seed genuine CERT alert, SIMULATOR alert, and create linked CERT, SIMULATOR, MIXED, and MANUAL cases
+        cert_oid = str(db["anomaly_alerts"].insert_one({
+            "user_id": f"CERT_FLT_{tag}",
+            "date": "2011-06-01",
+            "anomaly_score": 91.0,
+            "severity": "CRITICAL",
+            "is_anomaly": True,
+            "status": "OPEN",
+            "source": "CERT_INGESTION",
+            "is_simulated": False,
+            "user_type": "CERT",
+        }).inserted_id)
+
+        sim_oid = str(db["anomaly_alerts"].insert_one({
+            "user_id": f"SIM_FLT_{tag}",
+            "date": "2011-06-01",
+            "anomaly_score": 85.0,
+            "severity": "HIGH",
+            "is_anomaly": True,
+            "status": "OPEN",
+            "source": "SIMULATOR",
+            "is_simulated": True,
+            "user_type": "SIMULATED",
+        }).inserted_id)
+
+        legacy_empty_id = f"CASE-LEGEMPTY-{tag}"
+        legacy_missing_id = f"CASE-LEGMISS-{tag}"
+        base_doc = {
+            "description": "",
+            "severity": "MEDIUM",
+            "status": "OPEN",
+            "priority": "HIGH",
+            "assigned_to": None,
+            "created_by": {"user_id": "USR_1A59625E", "email": "admin@sentinel.ai", "name": "Admin", "role": "ADMIN"},
+            "affected_user_ids": [],
+            "source": "CERT",
+            "is_simulated": False,
+            "tags": [],
+            "notes": [],
+            "timeline": [],
+            "resolution": None,
+            "created_at": "2026-12-04T10:00:00+00:00",
+            "updated_at": "2026-12-04T10:00:00+00:00",
+        }
+        # Legacy case with source=CERT and related_alert_ids=[]
+        db["cases"].insert_one({
+            **base_doc,
+            "case_id": legacy_empty_id,
+            "title": f"Legacy Empty CERT {tag}",
+            "related_alert_ids": [],
+        })
+        # Legacy case with source=CERT and related_alert_ids omitted completely
+        db["cases"].insert_one({
+            **base_doc,
+            "case_id": legacy_missing_id,
+            "title": f"Legacy Missing CERT {tag}",
+        })
+    finally:
+        mongo_client.close()
+
+    cert_case = client.post(
+        "/api/v1/cases",
+        json={"title": f"Genuine CERT {tag}", "related_alert_ids": [cert_oid]},
+        headers=headers,
+    )
+    assert cert_case.status_code == 201
+    genuine_cert_id = cert_case.json()["case_id"]
+    assert cert_case.json()["source"] == "CERT"
+
+    manual_case = client.post(
+        "/api/v1/cases",
+        json={"title": f"Explicit Manual {tag}"},
+        headers=headers,
+    )
+    assert manual_case.status_code == 201
+    explicit_manual_id = manual_case.json()["case_id"]
+    assert manual_case.json()["source"] == "MANUAL"
+
+    sim_case = client.post(
+        "/api/v1/cases",
+        json={"title": f"Simulated Case {tag}", "related_alert_ids": [sim_oid]},
+        headers=headers,
+    )
+    assert sim_case.status_code == 201
+    sim_case_id = sim_case.json()["case_id"]
+    assert sim_case.json()["source"] == "SIMULATOR"
+
+    mixed_case = client.post(
+        "/api/v1/cases",
+        json={"title": f"Mixed Case {tag}", "related_alert_ids": [cert_oid, sim_oid]},
+        headers=headers,
+    )
+    assert mixed_case.status_code == 201
+    mixed_case_id = mixed_case.json()["case_id"]
+    assert mixed_case.json()["source"] == "MIXED"
+
+    # 1. Filter by source=CERT with search tag -> only genuine linked CERT case
+    r_cert = client.get(f"/api/v1/cases?source=CERT&search={tag}&limit=100", headers=headers)
+    assert r_cert.status_code == 200
+    cert_ids = [c["case_id"] for c in r_cert.json()["items"]]
+    assert cert_ids == [genuine_cert_id]
+    assert r_cert.json()["items"][0]["source"] == "CERT"
+
+    # 2. Filter by source=MANUAL with search tag -> explicit MANUAL + both legacy unlinked CERT cases
+    r_manual = client.get(f"/api/v1/cases?source=MANUAL&search={tag}&limit=100", headers=headers)
+    assert r_manual.status_code == 200
+    manual_items = r_manual.json()["items"]
+    manual_ids = {c["case_id"] for c in manual_items}
+    assert manual_ids == {explicit_manual_id, legacy_empty_id, legacy_missing_id}
+    assert all(c["source"] == "MANUAL" for c in manual_items)
+
+    # 3. SIMULATOR and MIXED filters remain intact
+    r_sim = client.get(f"/api/v1/cases?source=SIMULATOR&search={tag}&limit=100", headers=headers)
+    assert r_sim.status_code == 200
+    assert [c["case_id"] for c in r_sim.json()["items"]] == [sim_case_id]
+
+    r_mixed = client.get(f"/api/v1/cases?source=MIXED&search={tag}&limit=100", headers=headers)
+    assert r_mixed.status_code == 200
+    assert [c["case_id"] for c in r_mixed.json()["items"]] == [mixed_case_id]
+
+    # 4. Global totals per source agree exactly with /cases/stats
+    stats = client.get("/api/v1/cases/stats", headers=headers).json()
+    for src in ("CERT", "MANUAL", "SIMULATOR", "MIXED"):
+        src_res = client.get(f"/api/v1/cases?source={src}&limit=100", headers=headers).json()
+        assert src_res["total"] == stats["by_source"][src]
+        assert all(c["source"] == src for c in src_res["items"])
+
+
+def test_38_checklist_reconciliation_on_brief_regeneration_and_ws_sync(client):
+    """Verify checklist reconciliation on changed/unchanged/failed regeneration and WebSocket checklist sync."""
+    import json
+    from unittest.mock import MagicMock
+    from app.services.gemini_service import gemini_service
+
+    analyst_tok = get_analyst_token(client)
+    headers = {"Authorization": f"Bearer {analyst_tok}"}
+
+    cr = client.post("/api/v1/cases", json={"title": "Checklist Regen Case"}, headers=headers)
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    def _make_gemini_resp(steps):
+        mock_resp = MagicMock()
+        mock_resp.text = json.dumps({
+            "incident_summary": "Summary",
+            "what_happened": "What happened",
+            "ml_detection_explanation": "ML explanation",
+            "key_indicators": [],
+            "behavioral_story": "Story",
+            "possible_risk_categories": [
+                {"category": "unusual_access", "evidence": "Manual case", "confidence": 0.5}
+            ],
+            "evidence_supporting_concern": ["Case created"],
+            "evidence_gaps": ["Missing telemetry"],
+            "recommended_investigation_steps": steps,
+            "analyst_questions": ["Question 1?"],
+            "confidence": 0.5,
+            "knowledge_sources": [],
+            "retrieved_knowledge_summary": "",
+            "disclaimer": "Advisory only.",
+        })
+        return mock_resp
+
+    initial_steps = ["Step A: Review auth logs", "Step B: Verify USB asset", "Step C: Interview manager"]
+    same_steps = list(initial_steps)
+    updated_steps = ["Step A (Revised): Audit VPN endpoints", "Step B: Verify USB asset", "Step C: Interview manager"]
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = [
+        _make_gemini_resp(initial_steps),
+        _make_gemini_resp(same_steps),
+        _make_gemini_resp(updated_steps),
+    ]
+
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaSyValidMockKey"}), \
+         patch("google.genai.Client", return_value=mock_client):
+        r_init = client.post(f"/api/v1/cases/{case_id}/investigate", headers=headers)
+        assert r_init.status_code == 200
+        assert r_init.json()["brief"]["recommended_investigation_steps"] == initial_steps
+
+        # Toggle step 0 (without step_text -> backend auto-captures Step A from persisted brief) and step 1
+        with client.websocket_connect(f"/api/v1/ws/alerts?token={analyst_tok}") as ws:
+            _ = ws.receive_json()  # greeting
+
+            p0 = client.patch(
+                f"/api/v1/cases/{case_id}/checklist",
+                json={"step_index": 0, "completed": True},
+                headers=headers,
+            )
+            assert p0.status_code == 200
+            assert p0.json()["items"]["0"]["step_text"] == "Step A: Review auth logs"
+
+            ws_ev0 = ws.receive_json()
+            assert ws_ev0["type"] == "CASE_CHECKLIST_UPDATED"
+            assert ws_ev0["case_id"] == case_id
+            assert ws_ev0["case"]["investigation_checklist"]["0"]["completed"] is True
+
+            p1 = client.patch(
+                f"/api/v1/cases/{case_id}/checklist",
+                json={"step_index": 1, "completed": True, "step_text": "Step B: Verify USB asset"},
+                headers=headers,
+            )
+            assert p1.status_code == 200
+            assert p1.json()["completed_count"] == 2
+            ws_ev1 = ws.receive_json()
+            assert ws_ev1["type"] == "CASE_CHECKLIST_UPDATED"
+            assert ws_ev1["case"]["investigation_checklist"]["1"]["completed"] is True
+
+            # 1. Regenerate with IDENTICAL steps -> checklist preserved completely
+            r_same = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+            assert r_same.status_code == 200
+
+            chk_same = client.get(f"/api/v1/cases/{case_id}/checklist", headers=headers).json()
+            assert chk_same["completed_count"] == 2
+            assert chk_same["items"]["0"]["completed"] is True
+            assert chk_same["items"]["1"]["completed"] is True
+
+            # 2. Failed regeneration (raises RuntimeError -> 500) -> checklist NOT reset
+            with patch.object(gemini_service, "investigate_case", side_effect=RuntimeError("Gemini failed")):
+                r_fail = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+                assert r_fail.status_code == 500
+
+            chk_after_fail = client.get(f"/api/v1/cases/{case_id}/checklist", headers=headers).json()
+            assert chk_after_fail["completed_count"] == 2
+            assert chk_after_fail["items"]["0"]["completed"] is True
+            assert chk_after_fail["items"]["1"]["completed"] is True
+
+            # 3. Regenerate with CHANGED wording on step 0 & unchanged step 1 -> stale step 0 cleared, step 1 preserved, WS emitted
+            r_changed = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+            assert r_changed.status_code == 200
+
+            chk_changed = client.get(f"/api/v1/cases/{case_id}/checklist", headers=headers).json()
+            assert chk_changed["completed_count"] == 1
+            assert "0" not in chk_changed["items"]
+            assert chk_changed["items"]["1"]["completed"] is True
+
+            ws_ev_reconciled = ws.receive_json()
+            assert ws_ev_reconciled["type"] == "CASE_CHECKLIST_UPDATED"
+            assert "0" not in ws_ev_reconciled["case"]["investigation_checklist"]
+            assert ws_ev_reconciled["case"]["investigation_checklist"]["1"]["completed"] is True

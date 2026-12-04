@@ -93,6 +93,8 @@ export default function DashboardPage() {
           const severity = (newAlert.severity || '').toUpperCase();
           const isHighOrCrit = severity === 'CRITICAL' || severity === 'HIGH';
           const isSim = Boolean(newAlert.is_simulated || newAlert.source === 'SIMULATOR');
+          const isConfirmedAnomaly =
+            newAlert.is_anomaly !== false && newAlert.alert_type !== 'INFORMATIONAL_OBSERVATION';
 
           return {
             ...prev,
@@ -102,7 +104,10 @@ export default function DashboardPage() {
             medium_severity: severity === 'MEDIUM' ? (prev.medium_severity || 0) + 1 : prev.medium_severity || 0,
             low_severity: severity === 'LOW' ? (prev.low_severity || 0) + 1 : prev.low_severity || 0,
             simulated_alerts: isSim ? (prev.simulated_alerts || 0) + 1 : prev.simulated_alerts || 0,
-            cert_anomalies: !isSim ? ((prev.cert_anomalies ?? prev.cert_alerts ?? 0) + 1) : prev.cert_anomalies || 0,
+            cert_anomalies:
+              !isSim && isConfirmedAnomaly
+                ? ((prev.cert_anomalies ?? prev.cert_alerts ?? 0) + 1)
+                : prev.cert_anomalies || 0,
             cert_critical_alerts: (!isSim && severity === 'CRITICAL') ? (prev.cert_critical_alerts || 0) + 1 : prev.cert_critical_alerts || 0,
             cert_high_alerts: (!isSim && severity === 'HIGH') ? (prev.cert_high_alerts || 0) + 1 : prev.cert_high_alerts || 0,
           };

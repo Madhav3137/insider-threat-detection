@@ -16,6 +16,8 @@ from app.models.schemas import (
     CaseReopenRequest,
     CaseInvestigationResponse,
     CaseInvestigateRequest,
+    CaseChecklistUpdateRequest,
+    CaseChecklistResponse,
 )
 from app.services.case_service import case_service
 from app.services.gemini_service import gemini_service
@@ -382,6 +384,9 @@ async def investigate_case(
             deviations=deviations,
             force_regenerate=force_flag,
         )
+        if not result.get("cached"):
+            new_steps = (result.get("brief") or {}).get("recommended_investigation_steps") or []
+            await case_service.reconcile_checklist_for_steps(case_id, new_steps)
         return CaseInvestigationResponse(**result)
 
     except HTTPException:
@@ -419,5 +424,50 @@ async def get_case_investigation(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database service unavailable. Cannot retrieve investigation brief.",
+        )
+
+
+@router.get("/{case_id}/checklist", response_model=CaseChecklistResponse)
+async def get_case_checklist(
+    case_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Retrieves persisted investigation checklist completion state for a case (ADMIN, ANALYST, VIEWER)."""
+    try:
+        result = await case_service.get_checklist(case_id)
+        return CaseChecklistResponse(**result)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except DatabaseNotAvailableException:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database service unavailable. Cannot retrieve case checklist.",
+        )
+
+
+@router.patch("/{case_id}/checklist", response_model=CaseChecklistResponse)
+async def update_case_checklist(
+    case_id: str,
+    request: CaseChecklistUpdateRequest,
+    current_user: dict = Depends(require_roles(["ADMIN", "ANALYST"])),
+):
+    """Updates and persists completion state for a case investigation checklist item (ADMIN, ANALYST only)."""
+    try:
+        result = await case_service.update_checklist_step(
+            case_id=case_id,
+            step_index=request.step_index,
+            completed=request.completed,
+            operator=current_user,
+            step_text=request.step_text,
+        )
+        return CaseChecklistResponse(**result)
+    except ValueError as e:
+        if "not found" in str(e).lower():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except DatabaseNotAvailableException:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database service unavailable. Cannot update case checklist.",
         )
 

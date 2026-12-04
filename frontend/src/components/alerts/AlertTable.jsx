@@ -30,10 +30,14 @@ export default function AlertTable({ alerts = [], compact = false }) {
         </thead>
         <tbody className="divide-y divide-slate-850">
           {alerts.map((alert) => {
+            const isModelAnomaly =
+              alert.is_anomaly !== false && alert.alert_type !== 'INFORMATIONAL_OBSERVATION';
             const topDev = alert.behavioral_deviations?.[0];
             const devText = topDev
               ? `${topDev.feature.replace(/_/g, ' ')} (+${Number(topDev.z_score).toFixed(1)}σ)`
-              : 'Multi-vector anomaly';
+              : isModelAnomaly
+              ? 'Multi-vector anomaly'
+              : 'Sub-threshold observation';
 
             return (
               <tr
@@ -58,7 +62,17 @@ export default function AlertTable({ alerts = [], compact = false }) {
 
                 {/* Severity */}
                 <td className="py-3 px-4">
-                  <SeverityBadge severity={alert.severity} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <SeverityBadge severity={alert.severity} />
+                    {!isModelAnomaly && (
+                      <span
+                        className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 font-mono text-[9px] uppercase"
+                        title="Elevated score below Isolation Forest binary anomaly threshold"
+                      >
+                        Observation
+                      </span>
+                    )}
+                  </div>
                 </td>
 
                 {/* Status */}

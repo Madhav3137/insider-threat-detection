@@ -39,11 +39,13 @@ Covers comprehensive specifications:
 import io
 import json
 import uuid
+import pymongo
 import pytest
 from unittest.mock import patch, MagicMock
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.core.config import settings
 from app.core.security import create_access_token
 from app.services.gemini_service import (
     gemini_service,
@@ -106,19 +108,64 @@ def get_viewer_token(client: TestClient) -> str:
 
 
 def create_mock_case_with_alerts(client: TestClient, admin_token: str, source: str = "CERT", user_id: str = "test_user"):
-    case_payload = {
-        "title": f"Investigation Case {uuid.uuid4().hex[:6]}",
-        "user_id": user_id,
-        "priority": "HIGH",
-        "source": source,
-    }
-    resp = client.post(
-        "/api/v1/cases/",
-        json=case_payload,
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert resp.status_code == 201, resp.text
-    return resp.json()
+    mongo_client = pymongo.MongoClient(settings.MONGODB_URI)
+    try:
+        db = mongo_client[settings.MONGODB_DATABASE]
+        alert_ids = []
+        norm_source = (source or "MANUAL").upper()
+
+        def _insert_alert(src_type: str, date_str: str) -> str:
+            is_sim = src_type == "SIMULATOR"
+            ins = db["anomaly_alerts"].insert_one({
+                "user_id": user_id,
+                "date": date_str,
+                "anomaly_score": 84.5,
+                "severity": "HIGH",
+                "is_anomaly": True,
+                "model_version": "v1.0-primary-20feat",
+                "status": "OPEN",
+                "features": {"login_count": 5.0, "usb_connect_count": 3.0},
+                "behavioral_deviations": [
+                    {
+                        "feature": "usb_connect_count",
+                        "value": 3.0,
+                        "z_score": 4.2,
+                        "baseline_mean": 0.2,
+                        "anomaly_signal": "HIGH",
+                    }
+                ],
+                "source": "SIMULATOR" if is_sim else "CERT_INGESTION",
+                "is_simulated": is_sim,
+                "user_type": "SIMULATED" if is_sim else "CERT",
+                "detection_id": None if is_sim else f"DET_TEST_{uuid.uuid4().hex[:6]}",
+                "ingestion_id": None if is_sim else f"ING_TEST_{uuid.uuid4().hex[:6]}",
+            })
+            return str(ins.inserted_id)
+
+        if norm_source == "CERT":
+            alert_ids.append(_insert_alert("CERT", "2011-04-10"))
+        elif norm_source == "SIMULATOR":
+            alert_ids.append(_insert_alert("SIMULATOR", "2026-12-01"))
+        elif norm_source == "MIXED":
+            alert_ids.append(_insert_alert("CERT", "2011-04-10"))
+            alert_ids.append(_insert_alert("SIMULATOR", "2026-12-01"))
+
+        case_payload = {
+            "title": f"Investigation Case {uuid.uuid4().hex[:6]}",
+            "severity": "HIGH",
+            "priority": "HIGH",
+            "related_alert_ids": alert_ids,
+            "affected_user_ids": [user_id],
+        }
+        resp = client.post(
+            "/api/v1/cases/",
+            json=case_payload,
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+    finally:
+        mongo_client.close()
 
 
 # -----------------------------------------------------------------------------
@@ -422,14 +469,28 @@ def test_investigate_case_api_with_mocked_gemini_success(client: TestClient):
         "incident_summary": "Correlated anomalous after-hours logon behavior.",
         "what_happened": "User accessed resources at 02:00 AM.",
         "ml_detection_explanation": "Isolation Forest flagged abnormal login hours.",
+        "behavioral_story": "Observed telemetry indicates after-hours login deviation.",
         "key_indicators": [
-            {"feature": "after_hours_login_count", "observed_value": 5, "baseline_mean": 0.1, "deviation_sigma": 4.2}
+            {
+                "feature": "after_hours_login_count",
+                "observed_value": 5,
+                "baseline_mean": 0.1,
+                "z_score": 4.2,
+                "interpretation": "Elevated after-hours logins relative to baseline.",
+            }
         ],
-        "risk_assessment": {"severity_level": "HIGH", "justification_summary": "High after-hours deviance."},
+        "possible_risk_categories": [
+            {
+                "category": "unusual_after_hours_activity",
+                "evidence": "5 after-hours logins observed vs baseline 0.1.",
+                "confidence": 0.85,
+            }
+        ],
+        "evidence_supporting_concern": ["after_hours_login_count: 5 (+4.2σ above baseline)."],
+        "evidence_gaps": ["Badge reader records missing."],
         "recommended_investigation_steps": ["Inspect Active Directory logs."],
-        "recommended_containment_actions": ["Temporary credential lock."],
-        "evidence_gaps_identified": ["Badge reader records missing."],
-        "confidence_level": 0.88,
+        "analyst_questions": ["Was after-hours work approved?"],
+        "confidence": 0.88,
         "knowledge_sources": [
             {
                 "document_id": doc_id,
@@ -456,6 +517,8 @@ def test_investigate_case_api_with_mocked_gemini_success(client: TestClient):
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
+        assert data["status"] == "SUCCESS"
+        assert data["is_fallback"] is False
         brief = data["brief"]
         assert len(brief["knowledge_sources"]) >= 1
         assert data["rag_metadata"]["enabled"] is True

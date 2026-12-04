@@ -212,9 +212,15 @@ async def process_batch_threat_detection(
 
         return DetectionJobResponse(
             success=True,
-            message=f"Batch detection finished: {res['anomalies_detected']} anomalies identified across {res['observations_processed']} user-days.",
+            message=(
+                f"Batch detection finished: {res['anomalies_detected']} model anomalies and "
+                f"{res.get('informational_alerts_created', 0)} informational observation(s) across "
+                f"{res['observations_processed']} user-days."
+            ),
             job=DetectionJobSchema(**det_job),
             alerts_created=res.get("alerts_created", 0),
+            anomaly_alerts_created=res.get("anomaly_alerts_created", 0),
+            informational_alerts_created=res.get("informational_alerts_created", 0),
         )
 
     except ValueError as e:

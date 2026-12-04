@@ -1,5 +1,5 @@
 import React from 'react';
-import { Database, Activity, Shuffle } from 'lucide-react';
+import { Database, Activity, Shuffle, FileText } from 'lucide-react';
 
 const SOURCE_CONFIG = {
   CERT: {
@@ -7,7 +7,14 @@ const SOURCE_CONFIG = {
     bg: 'bg-cyan-950/80 border-cyan-700/60 text-cyan-300',
     dot: 'bg-cyan-400',
     icon: Database,
-    title: 'Derived from real CERT r4.2 organizational telemetry',
+    title: 'Derived from verified CERT r4.2 organizational telemetry alerts',
+  },
+  MANUAL: {
+    label: 'MANUAL / UNVERIFIED',
+    bg: 'bg-slate-800/90 border-slate-600/80 text-slate-300',
+    dot: 'bg-slate-400',
+    icon: FileText,
+    title: 'Manually created case without verified linked telemetry alert provenance',
   },
   SIMULATOR: {
     label: 'SIMULATED',
@@ -32,13 +39,22 @@ const SOURCE_CONFIG = {
   },
 };
 
-export default function SourceBadge({ source = 'CERT', isSimulated = false, className = '' }) {
-  let key = (source || 'CERT').toUpperCase();
+export default function SourceBadge({
+  source = 'MANUAL',
+  isSimulated = false,
+  relatedAlertCount = null,
+  className = '',
+}) {
+  let key = (source || 'MANUAL').toUpperCase();
   if (isSimulated && key !== 'MIXED') {
     key = 'SIMULATOR';
+  } else if (key === 'CERT_INGESTION') {
+    key = 'CERT';
+  } else if (key === 'CERT' && relatedAlertCount === 0) {
+    key = 'MANUAL';
   }
 
-  const config = SOURCE_CONFIG[key] || SOURCE_CONFIG.CERT;
+  const config = SOURCE_CONFIG[key] || SOURCE_CONFIG.MANUAL;
   const Icon = config.icon;
 
   return (

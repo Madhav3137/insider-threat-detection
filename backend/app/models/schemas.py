@@ -147,6 +147,14 @@ class AlertSchema(BaseModel):
     date: str = Field(..., description="Observation date (YYYY-MM-DD)")
     anomaly_score: float = Field(..., description="Severity score 0-100")
     severity: str = Field(..., description="CRITICAL, HIGH, MEDIUM, or LOW")
+    is_anomaly: Optional[bool] = Field(
+        default=True,
+        description="True when flagged as an outlier by Isolation Forest; False for elevated informational observation",
+    )
+    alert_type: Optional[str] = Field(
+        default=None,
+        description="ANOMALY_ALERT or INFORMATIONAL_OBSERVATION",
+    )
     model_version: str = Field(default="v1.0-primary-20feat")
     status: str = Field(default="OPEN", description="OPEN, INVESTIGATING, RESOLVED, or FALSE_POSITIVE")
     features: Dict[str, Any] = Field(default_factory=dict, description="Daily behavioral event counts")
@@ -183,6 +191,8 @@ class AlertTimelinePoint(BaseModel):
 
 class AlertStatsResponse(BaseModel):
     total_alerts: int
+    anomaly_alerts: int = 0
+    informational_observations: int = 0
     open_alerts: int
     investigating_alerts: int
     resolved_alerts: int
@@ -347,6 +357,8 @@ class DetectionJobSchema(BaseModel):
     observations_processed: int = Field(default=0, description="Aggregated user-day observations evaluated")
     users_processed: int = Field(default=0, description="Distinct users analyzed")
     anomalies_detected: int = Field(default=0, description="Outliers identified by Isolation Forest")
+    anomaly_alerts_created: int = Field(default=0, description="Confirmed anomaly alerts persisted (is_anomaly=True)")
+    informational_alerts_created: int = Field(default=0, description="Elevated sub-threshold observations persisted (is_anomaly=False)")
     start_time: Optional[Any] = None
     completion_time: Optional[Any] = None
     error: Optional[str] = None
@@ -357,6 +369,8 @@ class DetectionJobResponse(BaseModel):
     message: str
     job: DetectionJobSchema
     alerts_created: int = 0
+    anomaly_alerts_created: int = 0
+    informational_alerts_created: int = 0
 
 
 # -----------------------------------------------------------------------------
@@ -568,6 +582,27 @@ class CaseReopenRequest(BaseModel):
     reason: str = Field(..., min_length=3, max_length=1000, description="Mandatory reason for reopening case")
 
 
+class CaseChecklistItemState(BaseModel):
+    step_index: int = Field(..., ge=0, description="Zero-based checklist step index")
+    step_text: Optional[str] = Field(default=None, description="Step guidance text for alignment across regenerations")
+    completed: bool = Field(default=False, description="Completion status")
+    updated_at: Optional[str] = None
+    updated_by: Optional[CaseUserRef] = None
+
+
+class CaseChecklistUpdateRequest(BaseModel):
+    step_index: int = Field(..., ge=0, le=100, description="Zero-based checklist step index")
+    completed: bool = Field(..., description="Whether the investigation step is completed")
+    step_text: Optional[str] = Field(default=None, max_length=2000, description="Optional step text snapshot")
+
+
+class CaseChecklistResponse(BaseModel):
+    case_id: str
+    items: Dict[str, CaseChecklistItemState] = Field(default_factory=dict)
+    completed_count: int = 0
+    total_tracked: int = 0
+
+
 class CaseSchema(BaseModel):
     case_id: str = Field(..., description="Deterministic human-readable ID e.g. CASE-20260920-0001")
     title: str
@@ -579,7 +614,7 @@ class CaseSchema(BaseModel):
     created_by: CaseUserRef
     related_alert_ids: List[str] = Field(default_factory=list)
     affected_user_ids: List[str] = Field(default_factory=list)
-    source: str = Field(..., description="CERT | SIMULATOR | MIXED")
+    source: str = Field(..., description="CERT | SIMULATOR | MIXED | MANUAL")
     is_simulated: bool = False
     tags: List[str] = Field(default_factory=list)
     notes: List[CaseNote] = Field(default_factory=list)
@@ -591,6 +626,10 @@ class CaseSchema(BaseModel):
     closed_at: Optional[str] = None
     alerts_detail: Optional[List[Dict[str, Any]]] = Field(default=None, description="Populated alert records")
     related_alerts: Optional[List[Dict[str, Any]]] = Field(default=None, description="Populated alert records alias")
+    investigation_checklist: Dict[str, CaseChecklistItemState] = Field(
+        default_factory=dict,
+        description="Persisted investigation step checklist completion state keyed by step index",
+    )
 
     def __init__(self, **data):
         if "alerts_detail" in data and "related_alerts" not in data:
@@ -633,6 +672,7 @@ class CaseStatsResponse(BaseModel):
     low_cases: int
     real_cases: int
     simulated_cases: int
+    manual_cases: int = 0
     mixed_cases: int = 0
     by_status: Dict[str, int] = Field(default_factory=dict)
     by_severity: Dict[str, int] = Field(default_factory=dict)

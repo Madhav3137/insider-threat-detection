@@ -93,13 +93,19 @@ class RealtimeService:
         successful = len(sockets) - len(dead_sockets)
         return successful
 
-    async def broadcast_new_alert(self, alert_data: Dict[str, Any]) -> int:
-        """Broadcasts a NEW_ALERT event to all connected dashboards.
-        
-        Formats the alert payload with safe, non-sensitive telemetry summaries.
-        """
-        payload = {
-            "type": "NEW_ALERT",
+    def _build_alert_event_payload(self, event_type: str, alert_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Formats an alert WebSocket event payload with non-sensitive telemetry summaries."""
+        is_anomaly = bool(alert_data.get("is_anomaly", False))
+        alert_type = alert_data.get("alert_type") or (
+            "ANOMALY_ALERT" if is_anomaly else "INFORMATIONAL_OBSERVATION"
+        )
+        default_reason = (
+            "Anomalous behavioral activity detected by Isolation Forest"
+            if is_anomaly
+            else "Elevated behavioral score observation (below model anomaly threshold)"
+        )
+        return {
+            "type": event_type,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "alert": {
                 "alert_id": alert_data.get("alert_id"),
@@ -108,20 +114,42 @@ class RealtimeService:
                 "source": alert_data.get("source", "SIMULATOR"),
                 "severity": alert_data.get("severity", "LOW"),
                 "anomaly_score": round(float(alert_data.get("anomaly_score", 0.0)), 2),
-                "is_anomaly": bool(alert_data.get("is_anomaly", True)),
+                "is_anomaly": is_anomaly,
+                "alert_type": alert_type,
                 "is_simulated": bool(alert_data.get("is_simulated", False)),
                 "user_type": alert_data.get("user_type", "SIMULATED"),
                 "status": alert_data.get("status", "OPEN"),
                 "summary_reason": (
                     alert_data.get("summary_reason")
                     or alert_data.get("scenario_name")
-                    or "Anomalous behavioral activity detected"
+                    or default_reason
                 ),
                 "behavioral_deviations": (alert_data.get("behavioral_deviations") or [])[:5],
             },
         }
+
+    async def broadcast_new_alert(self, alert_data: Dict[str, Any]) -> int:
+        """Broadcasts a NEW_ALERT event for genuinely inserted alerts."""
+        payload = self._build_alert_event_payload("NEW_ALERT", alert_data)
         logger.info(
-            "Broadcasting NEW_ALERT [alert_id=%s, user=%s, severity=%s, source=%s] to %d clients",
+            "Broadcasting NEW_ALERT [type=%s, is_anomaly=%s, alert_id=%s, user=%s, severity=%s, source=%s] to %d clients",
+            payload["alert"]["alert_type"],
+            payload["alert"]["is_anomaly"],
+            payload["alert"]["alert_id"],
+            payload["alert"]["user_id"],
+            payload["alert"]["severity"],
+            payload["alert"]["source"],
+            len(self.active_connections),
+        )
+        return await self.broadcast(payload)
+
+    async def broadcast_alert_updated(self, alert_data: Dict[str, Any]) -> int:
+        """Broadcasts an ALERT_UPDATE event when an existing alert is meaningfully updated."""
+        payload = self._build_alert_event_payload("ALERT_UPDATE", alert_data)
+        logger.info(
+            "Broadcasting ALERT_UPDATE [type=%s, is_anomaly=%s, alert_id=%s, user=%s, severity=%s, source=%s] to %d clients",
+            payload["alert"]["alert_type"],
+            payload["alert"]["is_anomaly"],
             payload["alert"]["alert_id"],
             payload["alert"]["user_id"],
             payload["alert"]["severity"],

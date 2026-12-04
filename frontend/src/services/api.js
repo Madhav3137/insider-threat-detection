@@ -159,8 +159,10 @@ export const updateAlertStatus = async (alertId, status) => {
 // AI Threat Reasoning & Incident Brief API
 // -----------------------------------------------------------------------------
 
-export const explainAlert = async (alertId) => {
-  const res = await apiClient.post(`/alerts/${alertId}/explain`);
+export const explainAlert = async (alertId, regenerate = false) => {
+  const res = await apiClient.post(`/alerts/${alertId}/explain`, null, {
+    params: regenerate ? { regenerate: true } : undefined,
+  });
   return res.data;
 };
 
@@ -362,6 +364,16 @@ export const getCaseInvestigation = async (caseId) => {
 
 export const generateCaseInvestigation = async (caseId, forceRegenerate = false) => {
   return investigateCase(caseId, forceRegenerate);
+};
+
+export const getCaseChecklist = async (caseId) => {
+  const res = await apiClient.get(`/cases/${caseId}/checklist`);
+  return res.data;
+};
+
+export const updateCaseChecklistStep = async (caseId, payload) => {
+  const res = await apiClient.patch(`/cases/${caseId}/checklist`, payload);
+  return res.data;
 };
 
 // Phase 14B: RAG Knowledge Base API helpers

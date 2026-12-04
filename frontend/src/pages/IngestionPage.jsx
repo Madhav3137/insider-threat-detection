@@ -392,9 +392,13 @@ export default function IngestionPage() {
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
-              <div className="text-[10px] text-slate-400 font-mono uppercase">Alerts Persisted</div>
+              <div className="text-[10px] text-slate-400 font-mono uppercase">Records Persisted</div>
               <div className="text-lg font-bold text-cyan-400 font-mono mt-0.5">
                 {activeDetectionResult.alerts_created ?? 0}
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                {activeDetectionResult.anomaly_alerts_created ?? 0} anomaly /{' '}
+                {activeDetectionResult.informational_alerts_created ?? 0} observation
               </div>
             </div>
           </div>

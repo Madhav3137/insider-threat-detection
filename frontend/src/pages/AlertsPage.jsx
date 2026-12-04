@@ -20,6 +20,7 @@ export default function AlertsPage() {
   const [userIdSearch, setUserIdSearch] = useState('');
   const [severity, setSeverity] = useState('');
   const [status, setStatus] = useState('');
+  const [anomalyFilter, setAnomalyFilter] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [appliedFilters, setAppliedFilters] = useState({
@@ -44,6 +45,7 @@ export default function AlertsPage() {
       if (appliedFilters.userId) params.user_id = appliedFilters.userId;
       if (severity) params.severity = severity;
       if (status) params.status = status;
+      if (anomalyFilter !== '') params.is_anomaly = anomalyFilter === 'true';
       if (appliedFilters.startDate) params.start_date = appliedFilters.startDate;
       if (appliedFilters.endDate) params.end_date = appliedFilters.endDate;
 
@@ -56,7 +58,7 @@ export default function AlertsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, severity, status, appliedFilters]);
+  }, [page, limit, severity, status, anomalyFilter, appliedFilters]);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,6 +84,7 @@ export default function AlertsPage() {
     setUserIdSearch('');
     setSeverity('');
     setStatus('');
+    setAnomalyFilter('');
     setStartDate('');
     setEndDate('');
     setAppliedFilters({ userId: '', startDate: '', endDate: '' });
@@ -116,7 +119,7 @@ export default function AlertsPage() {
 
       {/* Filter & Search Bar */}
       <div className="p-4 rounded-xl border border-slate-800 bg-[#0d121f] shadow-md space-y-3">
-        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
           {/* User ID Search */}
           <div className="lg:col-span-2 relative">
             <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
@@ -174,6 +177,22 @@ export default function AlertsPage() {
               placeholder="Start Date"
               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-750 text-xs text-slate-300 font-mono focus:outline-none focus:border-cyan-500"
             />
+          </div>
+
+          {/* Classification Filter (Anomaly vs Informational Observation) */}
+          <div>
+            <select
+              value={anomalyFilter}
+              onChange={(e) => {
+                setAnomalyFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-750 text-xs text-slate-300 font-mono focus:outline-none focus:border-cyan-500"
+            >
+              <option value="">All Classifications</option>
+              <option value="true">Model Anomalies Only</option>
+              <option value="false">Informational Observations Only</option>
+            </select>
           </div>
 
           {/* Search Button */}

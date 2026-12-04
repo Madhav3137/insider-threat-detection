@@ -145,13 +145,17 @@ def test_6_new_alert_broadcast():
         with client.websocket_connect(f"/api/v1/ws/alerts?token={token}") as ws:
             _ = ws.receive_json()  # greeting
 
-            res = client.post("/api/v1/simulator/run", json={"scenario": "multi_action_risk"}, headers=headers)
+            res = client.post(
+                "/api/v1/simulator/run",
+                json={"scenario": "multi_action_risk", "user_id": "SIM_RT_TEST6"},
+                headers=headers,
+            )
             assert res.status_code == 200
 
             event = ws.receive_json()
             assert event["type"] == "NEW_ALERT"
             assert "alert" in event
-            assert event["alert"]["user_id"] == "SIM_USER_001"
+            assert event["alert"]["user_id"] == "SIM_RT_TEST6"
 
 
 # -----------------------------------------------------------------------------
@@ -166,7 +170,11 @@ def test_7_alert_event_schema():
         with client.websocket_connect(f"/api/v1/ws/alerts?token={token}") as ws:
             _ = ws.receive_json()
 
-            res = client.post("/api/v1/simulator/run", json={"scenario": "multi_action_risk"}, headers=headers)
+            res = client.post(
+                "/api/v1/simulator/run",
+                json={"scenario": "multi_action_risk", "user_id": "SIM_RT_TEST7"},
+                headers=headers,
+            )
             assert res.status_code == 200
 
             event = ws.receive_json()
@@ -195,7 +203,11 @@ def test_8_simulator_alert_broadcast():
         with client.websocket_connect(f"/api/v1/ws/alerts?token={token}") as ws:
             _ = ws.receive_json()
 
-            res = client.post("/api/v1/simulator/run", json={"scenario": "multi_action_risk"}, headers=headers)
+            res = client.post(
+                "/api/v1/simulator/run",
+                json={"scenario": "multi_action_risk", "user_id": "SIM_RT_TEST8"},
+                headers=headers,
+            )
             assert res.status_code == 200
 
             event = ws.receive_json()
@@ -255,7 +267,11 @@ def test_10_multiple_connected_clients():
 
                 assert realtime_service.connection_count >= 2
 
-                res = client.post("/api/v1/simulator/run", json={"scenario": "multi_action_risk"}, headers=headers)
+                res = client.post(
+                    "/api/v1/simulator/run",
+                    json={"scenario": "multi_action_risk", "user_id": "SIM_RT_TEST10"},
+                    headers=headers,
+                )
                 assert res.status_code == 200
 
                 msg1 = ws1.receive_json()
@@ -329,3 +345,81 @@ async def test_12_existing_alert_creation_remains_functional():
     retrieved = await service.get_alert_by_id("ALT-MOCK-1")
     assert retrieved is not None
     assert retrieved["status"] == "INVESTIGATING"
+
+
+@pytest.mark.anyio
+async def test_13_idempotent_upsert_emits_new_alert_once_and_update_on_change():
+    """Duplicate upserts never emit NEW_ALERT twice; meaningful changes emit ALERT_UPDATE."""
+    import uuid
+    from unittest.mock import patch
+    from app.db.database import db_manager
+    from app.db.repositories import AlertRepository
+    from app.core.config import settings
+
+    await db_manager.connect(settings.MONGODB_URI, settings.MONGODB_DATABASE)
+    repo = AlertRepository()
+    service = AlertService(repo=repo)
+    uid = f"CERT_UPSERT_{uuid.uuid4().hex[:6].upper()}"
+
+    events = []
+
+    async def capture_broadcast(payload):
+        events.append(payload)
+        return 1
+
+    base_alert = {
+        "user_id": uid,
+        "date": "2011-06-15",
+        "anomaly_score": 88.0,
+        "severity": "HIGH",
+        "is_anomaly": True,
+        "alert_type": "ANOMALY_ALERT",
+        "summary_reason": "Anomalous behavioral activity flagged by Isolation Forest",
+        "features": {"login_count": 5.0, "total_events": 42.0},
+        "behavioral_deviations": [{"feature": "login_count", "value": 5.0, "z_score": 3.5}],
+        "model_version": "v1.0-primary-20feat",
+        "source": "CERT_INGESTION",
+        "is_simulated": False,
+        "user_type": "CERT",
+        "detection_id": "DET_RUN_1",
+        "ingestion_id": "ING_RUN_1",
+        "status": "OPEN",
+    }
+
+    with patch.object(realtime_service, "broadcast", side_effect=capture_broadcast):
+        # 1. Initial insert -> NEW_ALERT
+        a1 = await service.create_alert(dict(base_alert))
+        assert "_upsert_action" not in a1
+        assert len(events) == 1
+        assert events[-1]["type"] == "NEW_ALERT"
+
+        # 2. Idempotent repeat (only detection_id/ingestion_id differ) -> no broadcast
+        a2 = await service.create_alert({
+            **base_alert,
+            "detection_id": "DET_RUN_2",
+            "ingestion_id": "ING_RUN_2",
+        })
+        assert a2["alert_id"] == a1["alert_id"]
+        assert len(events) == 1
+
+        # 3. Meaningful data change -> ALERT_UPDATE (not NEW_ALERT)
+        a3 = await service.create_alert({
+            **base_alert,
+            "anomaly_score": 94.5,
+            "severity": "CRITICAL",
+            "detection_id": "DET_RUN_3",
+            "ingestion_id": "ING_RUN_3",
+        })
+        assert a3["alert_id"] == a1["alert_id"]
+        assert len(events) == 2
+        assert events[-1]["type"] == "ALERT_UPDATE"
+        assert events[-1]["alert"]["anomaly_score"] == 94.5
+
+        # 4. Different date -> genuinely new alert -> NEW_ALERT
+        a4 = await service.create_alert({
+            **base_alert,
+            "date": "2011-06-16",
+        })
+        assert a4["alert_id"] != a1["alert_id"]
+        assert len(events) == 3
+        assert events[-1]["type"] == "NEW_ALERT"

@@ -162,7 +162,11 @@ export default function CaseTable({ cases = [], loading = false, hasFilters = fa
 
                   {/* Source Badge */}
                   <td className="py-3.5 px-4 whitespace-nowrap">
-                    <SourceBadge source={c.source} isSimulated={c.is_simulated} />
+                    <SourceBadge
+                      source={c.source}
+                      isSimulated={c.is_simulated}
+                      relatedAlertCount={(c.related_alert_ids || []).length}
+                    />
                   </td>
 
                   {/* Assigned To */}

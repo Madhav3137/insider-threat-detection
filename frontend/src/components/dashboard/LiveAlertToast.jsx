@@ -23,6 +23,8 @@ export default function LiveAlertToast({ alert, onDismiss, autoDismissMs = 8000 
   const severity = alert.severity?.toUpperCase() || 'MEDIUM';
   const severityStyle = SEVERITY_STYLES[severity] || SEVERITY_STYLES.MEDIUM;
   const isSimulated = alert.is_simulated || alert.source === 'SIMULATOR';
+  const isModelAnomaly =
+    alert.is_anomaly !== false && alert.alert_type !== 'INFORMATIONAL_OBSERVATION';
 
   return (
     <div className="fixed bottom-6 right-6 z-50 max-w-md w-full animate-in fade-in slide-in-from-bottom-5 duration-300 pointer-events-auto">
@@ -34,12 +36,12 @@ export default function LiveAlertToast({ alert, onDismiss, autoDismissMs = 8000 
         <div className="flex items-start justify-between gap-3 mb-2">
           <div className="flex items-center gap-2">
             <span className="relative flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500" />
+              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${isModelAnomaly ? 'bg-red-400' : 'bg-blue-400'} opacity-75`} />
+              <span className={`relative inline-flex rounded-full h-3 w-3 ${isModelAnomaly ? 'bg-red-500' : 'bg-blue-500'}`} />
             </span>
             <span className="text-xs font-black tracking-wider uppercase font-mono flex items-center gap-1.5 text-slate-100">
-              <ShieldAlert className="w-4 h-4 text-red-400" />
-              <span>NEW SECURITY ALERT</span>
+              <ShieldAlert className={`w-4 h-4 ${isModelAnomaly ? 'text-red-400' : 'text-blue-400'}`} />
+              <span>{isModelAnomaly ? 'NEW SECURITY ALERT' : 'ELEVATED OBSERVATION'}</span>
             </span>
           </div>
           <button

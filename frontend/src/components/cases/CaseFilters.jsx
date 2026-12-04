@@ -99,6 +99,7 @@ export default function CaseFilters({
           >
             <option value="">Source: ALL</option>
             <option value="CERT">Source: REAL CERT DATA</option>
+            <option value="MANUAL">Source: MANUAL / UNVERIFIED</option>
             <option value="SIMULATOR">Source: SIMULATED</option>
             <option value="MIXED">Source: MIXED</option>
           </select>

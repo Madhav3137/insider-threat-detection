@@ -36,11 +36,19 @@ class AlertService:
         alert_data["status"] = status
 
         persisted = await self.repo.create_or_update_alert(alert_data)
+        upsert_action = (
+            persisted.pop("_upsert_action", "inserted")
+            if isinstance(persisted, dict)
+            else "inserted"
+        )
 
-        # Broadcast real-time event to connected WebSocket clients
+        # Broadcast NEW_ALERT only on genuine insert; emit ALERT_UPDATE on meaningful modification
         try:
             from app.services.realtime_service import realtime_service
-            await realtime_service.broadcast_new_alert(persisted)
+            if upsert_action == "inserted":
+                await realtime_service.broadcast_new_alert(persisted)
+            elif upsert_action == "updated":
+                await realtime_service.broadcast_alert_updated(persisted)
         except Exception as exc:
             logger.warning("Failed to broadcast real-time alert: %s", exc)
 
@@ -53,6 +61,7 @@ class AlertService:
         user_id: Optional[str] = None,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
+        is_anomaly: Optional[bool] = None,
         page: int = 1,
         limit: int = 20,
     ) -> Dict[str, Any]:
@@ -60,15 +69,19 @@ class AlertService:
         limit = max(1, min(limit, 100))
         page = max(1, page)
 
-        items, total = await self.repo.get_alerts(
-            status=status,
-            severity=severity,
-            user_id=user_id,
-            start_date=start_date,
-            end_date=end_date,
-            page=page,
-            limit=limit,
-        )
+        repo_kwargs: Dict[str, Any] = {
+            "status": status,
+            "severity": severity,
+            "user_id": user_id,
+            "start_date": start_date,
+            "end_date": end_date,
+            "page": page,
+            "limit": limit,
+        }
+        if is_anomaly is not None:
+            repo_kwargs["is_anomaly"] = is_anomaly
+
+        items, total = await self.repo.get_alerts(**repo_kwargs)
 
         pages = math.ceil(total / limit) if total > 0 else 1
         return {
@@ -103,7 +116,7 @@ class AlertService:
         """Retrieves aggregate metrics across all alerts."""
         return await self.repo.get_stats()
 
-    async def explain_alert(self, alert_id: str) -> Dict[str, Any]:
+    async def explain_alert(self, alert_id: str, regenerate: bool = False) -> Dict[str, Any]:
         """Explains an existing alert using Gemini AI (or deterministic fallback) and persists the brief."""
         alert = await self.repo.get_alert_by_id(alert_id)
         if not alert:
@@ -116,24 +129,25 @@ class AlertService:
         date = alert["date"]
         model_version = alert.get("model_version", "v1.0-primary-20feat")
 
-        # 1. Check if alert already has a cached brief
-        if alert.get("incident_brief"):
-            return {
-                "success": True,
-                "source": "cached",
-                "incident_brief": alert["incident_brief"],
-            }
+        if not regenerate:
+            # 1. Check if alert already has a cached brief
+            if alert.get("incident_brief"):
+                return {
+                    "success": True,
+                    "source": "cached",
+                    "incident_brief": alert["incident_brief"],
+                }
 
-        # 2. Check if brief exists in incident_briefs collection
-        cached_doc = await self.brief_repo.get_brief(user_id, date, model_version)
-        if cached_doc and "brief" in cached_doc:
-            return {
-                "success": True,
-                "source": cached_doc.get("source", "cached"),
-                "incident_brief": cached_doc["brief"],
-            }
+            # 2. Check if brief exists in incident_briefs collection
+            cached_doc = await self.brief_repo.get_brief(user_id, date, model_version)
+            if cached_doc and "brief" in cached_doc:
+                return {
+                    "success": True,
+                    "source": "cached",
+                    "incident_brief": cached_doc["brief"],
+                }
 
-        # 3. Call Gemini Threat Explainer
+        # 3. Call Gemini Threat Explainer (bypassing cache when regenerate=True)
         result = await gemini_service.explain_incident(
             user_id=user_id,
             date=date,
@@ -141,6 +155,7 @@ class AlertService:
             features=alert.get("features", {}),
             deviations=alert.get("behavioral_deviations", []),
             model_version=model_version,
+            force_regenerate=regenerate,
         )
 
         brief_dict = result["incident_brief"]

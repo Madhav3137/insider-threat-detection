@@ -27,6 +27,7 @@ async def list_alerts(
     user_id: Optional[str] = Query(None, description="Filter by user ID prefix"),
     start_date: Optional[str] = Query(None, description="Filter by minimum date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="Filter by maximum date (YYYY-MM-DD)"),
+    is_anomaly: Optional[bool] = Query(None, description="Filter by Isolation Forest anomaly flag (true=anomalies, false=informational observations)"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(20, ge=1, le=100, description="Items per page"),
     current_user: dict = Depends(get_current_user),
@@ -39,6 +40,7 @@ async def list_alerts(
             user_id=user_id,
             start_date=start_date,
             end_date=end_date,
+            is_anomaly=is_anomaly,
             page=page,
             limit=limit,
         )
@@ -111,14 +113,16 @@ async def update_alert_status(
 @router.post("/{alert_id}/explain", response_model=ExplainResponse)
 async def explain_alert_incident(
     alert_id: str,
+    regenerate: bool = False,
     current_user: dict = Depends(require_roles(["ADMIN", "ANALYST"])),
 ):
     """Generates an AI incident brief for an existing alert using Gemini, persists the brief, and returns it.
     
+    Pass `?regenerate=true` to bypass cached briefs and request a fresh explanation.
     Requires ADMIN or ANALYST privileges. VIEWER is denied.
     """
     try:
-        result = await alert_service.explain_alert(alert_id)
+        result = await alert_service.explain_alert(alert_id, regenerate=regenerate)
         if not result.get("success"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

@@ -13,6 +13,7 @@ from app.db.repositories import (
     case_repository,
     alert_repository,
     user_repository,
+    case_brief_repository,
     DatabaseNotAvailableException,
 )
 from app.services.realtime_service import realtime_service
@@ -63,6 +64,44 @@ class CaseService:
             "role": str(user.get("role") or ""),
         }
 
+    @staticmethod
+    def _classify_alert_source(alert: Dict[str, Any]) -> str:
+        """Determines verified telemetry provenance for a single alert."""
+        src = str(alert.get("source") or "").strip().upper()
+        user_type = str(alert.get("user_type") or "").strip().upper()
+        if bool(alert.get("is_simulated")) or src == "SIMULATOR" or user_type == "SIMULATED":
+            return "SIMULATOR"
+        if (
+            src in {"CERT_INGESTION", "CERT"}
+            or user_type == "CERT"
+            or bool(alert.get("detection_id"))
+            or bool(alert.get("ingestion_id"))
+        ):
+            return "CERT"
+        return "UNVERIFIED"
+
+    @staticmethod
+    def _resolve_case_source(alert_sources: List[str]) -> Tuple[str, bool]:
+        """Derives case source classification without labeling unlinked/unverified cases as CERT."""
+        if not alert_sources:
+            return "MANUAL", False
+        unique = set(alert_sources)
+        if unique == {"SIMULATOR"}:
+            return "SIMULATOR", True
+        if unique == {"CERT"}:
+            return "CERT", False
+        if "SIMULATOR" in unique and ("CERT" in unique or "UNVERIFIED" in unique):
+            return "MIXED", False
+        return "MANUAL", False
+
+    @staticmethod
+    def _normalize_legacy_unlinked_source(case: Dict[str, Any]) -> Dict[str, Any]:
+        """Prevents legacy unlinked cases with stale source='CERT' from claiming CERT provenance."""
+        if str(case.get("source", "")).upper() == "CERT" and not case.get("related_alert_ids"):
+            case["source"] = "MANUAL"
+            case["is_simulated"] = False
+        return case
+
     async def create_case(
         self,
         request: CaseCreateRequest,
@@ -73,35 +112,27 @@ class CaseService:
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
 
-        # 1. Verify related alerts exist and derive sources
+        # 1. Verify related alerts exist and derive verified sources/provenance
         related_alert_ids = list(dict.fromkeys(request.related_alert_ids))  # deduplicate
-        affected_users = set(request.affected_user_ids)
+        affected_users = set(u.strip() for u in request.affected_user_ids if u and u.strip())
         alert_sources = []
-        is_sim_flags = []
+        detection_ids: List[str] = []
+        ingestion_ids: List[str] = []
 
         for aid in related_alert_ids:
             alert = await alert_repository.get_alert_by_id(aid)
             if not alert:
                 raise ValueError(f"Referenced alert '{aid}' does not exist in database.")
             if alert.get("user_id"):
-                affected_users.add(alert["user_id"])
-            is_sim = bool(alert.get("is_simulated") or alert.get("source") == "SIMULATOR")
-            is_sim_flags.append(is_sim)
-            alert_sources.append("SIMULATOR" if is_sim else "CERT")
+                affected_users.add(str(alert["user_id"]))
+            if alert.get("detection_id") and alert["detection_id"] not in detection_ids:
+                detection_ids.append(str(alert["detection_id"]))
+            if alert.get("ingestion_id") and alert["ingestion_id"] not in ingestion_ids:
+                ingestion_ids.append(str(alert["ingestion_id"]))
+            alert_sources.append(self._classify_alert_source(alert))
 
-        # 2. Determine source classification
-        if not alert_sources:
-            case_source = "CERT"
-            case_is_sim = False
-        elif all(s == "SIMULATOR" for s in alert_sources):
-            case_source = "SIMULATOR"
-            case_is_sim = True
-        elif all(s == "CERT" for s in alert_sources):
-            case_source = "CERT"
-            case_is_sim = False
-        else:
-            case_source = "MIXED"
-            case_is_sim = False
+        # 2. Determine source classification (never defaults unlinked cases to CERT)
+        case_source, case_is_sim = self._resolve_case_source(alert_sources)
 
         # 3. Generate deterministic atomic case ID
         case_id = await self.repo.generate_next_case_id(now_dt)
@@ -117,6 +148,9 @@ class CaseService:
                 "severity": request.severity.upper(),
                 "priority": request.priority.upper(),
                 "initial_alerts_count": len(related_alert_ids),
+                "related_alert_ids": related_alert_ids,
+                "originating_detection_ids": detection_ids,
+                "originating_ingestion_ids": ingestion_ids,
                 "source": case_source,
             },
         }
@@ -138,6 +172,7 @@ class CaseService:
             "tags": sorted(list(set(request.tags))),
             "notes": [],
             "timeline": [timeline_event],
+            "investigation_checklist": {},
             "resolution": None,
             "created_at": now_iso,
             "updated_at": now_iso,
@@ -161,7 +196,7 @@ class CaseService:
             },
         })
 
-        return created
+        return await self._populate_case_alerts(created)
 
     async def create_case_from_alert(
         self,
@@ -182,22 +217,23 @@ class CaseService:
                 f"Alert '{alert_id}' is already linked to active case '{existing_case['case_id']}'."
             )
 
-        # 3. Construct automated case parameters
-        user_id = alert.get("user_id", "UNKNOWN_USER")
+        # 3. Construct automated case parameters without fabricating user IDs
+        raw_user_id = str(alert.get("user_id") or "").strip()
+        user_label = raw_user_id if raw_user_id else f"Alert {alert_id}"
         score = float(alert.get("anomaly_score") or 0.0)
         severity = alert.get("severity", "MEDIUM")
 
         title = (
             request.title.strip()
             if request.title and request.title.strip()
-            else f"Insider Threat Investigation — {user_id}"
+            else f"Insider Threat Investigation — {user_label}"
         )
         description = (
             request.description.strip()
             if request.description and request.description.strip()
             else (
                 f"Automated SOC incident case generated from alert {alert_id}. "
-                f"User {user_id} exhibited anomalous behavior on {alert.get('date', 'N/A')} "
+                f"Observed entity '{user_label}' on {alert.get('date', 'N/A')} "
                 f"with an anomaly score of {score:.1f} ({severity})."
             )
         )
@@ -208,11 +244,35 @@ class CaseService:
             severity=severity,
             priority=request.priority or "MEDIUM",
             related_alert_ids=[alert_id],
-            affected_user_ids=[user_id],
+            affected_user_ids=[raw_user_id] if raw_user_id else [],
             tags=request.tags or ["alert-escalation"],
         )
 
         return await self.create_case(create_payload, creator)
+
+    async def _populate_case_alerts(self, case: Dict[str, Any]) -> Dict[str, Any]:
+        """Normalizes source classification and populates linked alert summaries in-memory."""
+        self._normalize_legacy_unlinked_source(case)
+
+        populated = []
+        for aid in case.get("related_alert_ids") or []:
+            alert = await alert_repository.get_alert_by_id(aid)
+            if alert:
+                populated.append({
+                    "alert_id": alert.get("alert_id", aid),
+                    "date": alert.get("date"),
+                    "user_id": alert.get("user_id"),
+                    "anomaly_score": alert.get("anomaly_score"),
+                    "severity": alert.get("severity"),
+                    "status": alert.get("status"),
+                    "source": alert.get("source"),
+                    "is_simulated": alert.get("is_simulated", False),
+                    "detection_id": alert.get("detection_id"),
+                    "ingestion_id": alert.get("ingestion_id"),
+                })
+        case["alerts_detail"] = populated
+        case["related_alerts"] = populated
+        return case
 
     async def get_case_detail(
         self, case_id: str, populate_alerts: bool = True
@@ -222,24 +282,10 @@ class CaseService:
         if not case:
             return None
 
-        if populate_alerts and case.get("related_alert_ids"):
-            populated = []
-            for aid in case["related_alert_ids"]:
-                alert = await alert_repository.get_alert_by_id(aid)
-                if alert:
-                    populated.append({
-                        "alert_id": alert.get("alert_id", aid),
-                        "date": alert.get("date"),
-                        "user_id": alert.get("user_id"),
-                        "anomaly_score": alert.get("anomaly_score"),
-                        "severity": alert.get("severity"),
-                        "status": alert.get("status"),
-                        "source": alert.get("source"),
-                        "is_simulated": alert.get("is_simulated", False),
-                    })
-            case["alerts_detail"] = populated
-            case["related_alerts"] = populated
+        if populate_alerts:
+            return await self._populate_case_alerts(case)
 
+        self._normalize_legacy_unlinked_source(case)
         return case
 
     async def list_cases(
@@ -255,7 +301,7 @@ class CaseService:
         limit: int = 20,
     ) -> Dict[str, Any]:
         """Lists cases with multi-attribute filtering and pagination."""
-        return await self.repo.list_cases(
+        res = await self.repo.list_cases(
             status_filter=status_filter,
             severity=severity,
             priority=priority,
@@ -266,6 +312,9 @@ class CaseService:
             page=page,
             limit=limit,
         )
+        for item in res.get("items", []):
+            self._normalize_legacy_unlinked_source(item)
+        return res
 
     async def update_status(
         self,
@@ -286,7 +335,7 @@ class CaseService:
             raise ValueError(f"Invalid status '{target_status}'. Must be OPEN, INVESTIGATING, RESOLVED, or CLOSED.")
 
         if target_status == current_status:
-            return case
+            return await self._populate_case_alerts(case)
 
         # Validate transition
         allowed = VALID_TRANSITIONS.get(current_status, [])
@@ -331,7 +380,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def assign_case(
         self,
@@ -383,7 +432,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def add_note(
         self,
@@ -430,7 +479,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def link_alert(
         self,
@@ -453,26 +502,15 @@ class CaseService:
         operator_ref = self._user_to_ref(operator)
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Re-evaluate sources
-        existing_sources = set()
+        # Re-evaluate verified sources across linked alerts
+        existing_sources = []
         for aid in case.get("related_alert_ids", []):
             ex_alert = await alert_repository.get_alert_by_id(aid)
             if ex_alert:
-                is_sim = bool(ex_alert.get("is_simulated") or ex_alert.get("source") == "SIMULATOR")
-                existing_sources.add("SIMULATOR" if is_sim else "CERT")
+                existing_sources.append(self._classify_alert_source(ex_alert))
 
-        new_is_sim = bool(alert.get("is_simulated") or alert.get("source") == "SIMULATOR")
-        existing_sources.add("SIMULATOR" if new_is_sim else "CERT")
-
-        if len(existing_sources) > 1:
-            new_source = "MIXED"
-            is_sim_flag = False
-        elif "SIMULATOR" in existing_sources:
-            new_source = "SIMULATOR"
-            is_sim_flag = True
-        else:
-            new_source = "CERT"
-            is_sim_flag = False
+        existing_sources.append(self._classify_alert_source(alert))
+        new_source, is_sim_flag = self._resolve_case_source(existing_sources)
 
         timeline_event = {
             "event_id": str(uuid.uuid4()),
@@ -484,6 +522,8 @@ class CaseService:
                 "user_id": alert.get("user_id"),
                 "anomaly_score": alert.get("anomaly_score"),
                 "severity": alert.get("severity"),
+                "detection_id": alert.get("detection_id"),
+                "ingestion_id": alert.get("ingestion_id"),
             },
         }
 
@@ -506,7 +546,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def unlink_alert(
         self,
@@ -525,9 +565,9 @@ class CaseService:
         operator_ref = self._user_to_ref(operator)
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Recompute remaining sources and affected users
+        # Recompute remaining verified sources and affected users
         remaining_alert_ids = [aid for aid in case.get("related_alert_ids", []) if aid != alert_id]
-        remaining_sources = set()
+        remaining_sources: List[str] = []
         remaining_users = set()
 
         for aid in remaining_alert_ids:
@@ -535,21 +575,9 @@ class CaseService:
             if al:
                 if al.get("user_id"):
                     remaining_users.add(al["user_id"])
-                is_sim = bool(al.get("is_simulated") or al.get("source") == "SIMULATOR")
-                remaining_sources.add("SIMULATOR" if is_sim else "CERT")
+                remaining_sources.append(self._classify_alert_source(al))
 
-        if not remaining_sources:
-            new_source = "CERT"
-            is_sim_flag = False
-        elif len(remaining_sources) > 1:
-            new_source = "MIXED"
-            is_sim_flag = False
-        elif "SIMULATOR" in remaining_sources:
-            new_source = "SIMULATOR"
-            is_sim_flag = True
-        else:
-            new_source = "CERT"
-            is_sim_flag = False
+        new_source, is_sim_flag = self._resolve_case_source(remaining_sources)
 
         timeline_event = {
             "event_id": str(uuid.uuid4()),
@@ -578,7 +606,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def resolve_case(
         self,
@@ -645,7 +673,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def close_case(
         self,
@@ -685,7 +713,7 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def reopen_case(
         self,
@@ -730,11 +758,126 @@ class CaseService:
             },
         })
 
-        return updated or case
+        return await self._populate_case_alerts(updated or case)
 
     async def get_case_stats(self) -> Dict[str, Any]:
         """Returns aggregated live case metrics from database."""
         return await self.repo.get_case_stats()
+
+    @staticmethod
+    def _format_checklist_response(case_id: str, checklist_map: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        items = dict(checklist_map or {})
+        completed_count = sum(1 for item in items.values() if isinstance(item, dict) and item.get("completed"))
+        return {
+            "case_id": case_id,
+            "items": items,
+            "completed_count": completed_count,
+            "total_tracked": len(items),
+        }
+
+    async def get_checklist(self, case_id: str) -> Dict[str, Any]:
+        """Retrieves persisted investigation checklist state for a specific case."""
+        case = await self.repo.get_case_by_id(case_id)
+        if not case:
+            raise ValueError(f"Case '{case_id}' not found.")
+        return self._format_checklist_response(case["case_id"], case.get("investigation_checklist"))
+
+    async def update_checklist_step(
+        self,
+        case_id: str,
+        step_index: int,
+        completed: bool,
+        operator: Dict[str, Any],
+        step_text: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Persists completion status for an investigation checklist item against its case."""
+        case = await self.repo.get_case_by_id(case_id)
+        if not case:
+            raise ValueError(f"Case '{case_id}' not found.")
+
+        operator_ref = self._user_to_ref(operator)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        step_key = str(step_index)
+        existing_items = case.get("investigation_checklist") or {}
+        existing_entry = existing_items.get(step_key) if isinstance(existing_items, dict) else None
+
+        resolved_step_text = step_text
+        if resolved_step_text is None and isinstance(existing_entry, dict):
+            resolved_step_text = existing_entry.get("step_text")
+        if resolved_step_text is None:
+            try:
+                brief_doc = await case_brief_repository.get_brief_by_case_id(case["case_id"])
+                brief_steps = (brief_doc or {}).get("brief", {}).get("recommended_investigation_steps") or []
+                if isinstance(brief_steps, list) and 0 <= step_index < len(brief_steps):
+                    resolved_step_text = str(brief_steps[step_index])
+            except Exception:
+                pass
+
+        item_doc: Dict[str, Any] = {
+            "step_index": step_index,
+            "step_text": resolved_step_text,
+            "completed": completed,
+            "updated_at": now_iso,
+            "updated_by": operator_ref,
+        }
+
+        updated = await self.repo.update_checklist_item(case["case_id"], step_key, item_doc)
+        target = updated or case
+        checklist_payload = target.get("investigation_checklist") or {}
+        await realtime_service.broadcast({
+            "type": "CASE_CHECKLIST_UPDATED",
+            "timestamp": now_iso,
+            "case_id": target["case_id"],
+            "case": {
+                "case_id": target["case_id"],
+                "investigation_checklist": checklist_payload,
+            },
+        })
+        return self._format_checklist_response(target["case_id"], checklist_payload)
+
+    async def reconcile_checklist_for_steps(
+        self, case_id: str, new_steps: Optional[List[str]]
+    ) -> Dict[str, Any]:
+        """Reconciles persisted checklist entries against regenerated brief steps.
+
+        Preserves entries whose wording matches at the same index and clears stale
+        entries whose step wording changed or no longer exists.
+        """
+        case = await self.repo.get_case_by_id(case_id)
+        if not case:
+            raise ValueError(f"Case '{case_id}' not found.")
+
+        existing_items = case.get("investigation_checklist")
+        if not isinstance(existing_items, dict) or not existing_items:
+            return self._format_checklist_response(case["case_id"], {})
+
+        normalized_steps = [str(step) for step in (new_steps or [])]
+        reconciled: Dict[str, Any] = {}
+        for idx, step_text in enumerate(normalized_steps):
+            step_key = str(idx)
+            entry = existing_items.get(step_key)
+            if not isinstance(entry, dict):
+                continue
+            saved_text = entry.get("step_text")
+            if isinstance(saved_text, str) and saved_text.strip() == step_text.strip():
+                reconciled[step_key] = entry
+
+        if reconciled == existing_items:
+            return self._format_checklist_response(case["case_id"], existing_items)
+
+        updated = await self.repo.replace_checklist(case["case_id"], reconciled)
+        target = updated or case
+        checklist_payload = target.get("investigation_checklist") or {}
+        await realtime_service.broadcast({
+            "type": "CASE_CHECKLIST_UPDATED",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "case_id": target["case_id"],
+            "case": {
+                "case_id": target["case_id"],
+                "investigation_checklist": checklist_payload,
+            },
+        })
+        return self._format_checklist_response(target["case_id"], checklist_payload)
 
 
 case_service = CaseService()

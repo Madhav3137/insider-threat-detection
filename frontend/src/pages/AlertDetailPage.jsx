@@ -39,7 +39,8 @@ export default function AlertDetailPage() {
 
   // AI Brief generation state
   const [generatingBrief, setGeneratingBrief] = useState(false);
-  const [briefSource, setBriefSource] = useState('gemini');
+  const [briefSource, setBriefSource] = useState('fallback');
+  const [briefError, setBriefError] = useState(null);
 
   const fetchAlertDetail = useCallback(async () => {
     try {
@@ -105,20 +106,24 @@ export default function AlertDetailPage() {
     }
   };
 
-  const handleGenerateBrief = async () => {
+  const handleGenerateBrief = async (regenerate = false) => {
+    if (generatingBrief) return;
     try {
       setGeneratingBrief(true);
-      setError(null);
-      const response = await explainAlert(id);
-      if (response.success && response.incident_brief) {
+      setBriefError(null);
+      const response = await explainAlert(id, regenerate);
+      if (response?.success && response?.incident_brief) {
         setAlert((prev) => ({
           ...prev,
           incident_brief: response.incident_brief,
         }));
-        setBriefSource(response.source || 'gemini');
+        const allowedSources = ['gemini', 'fallback', 'cached'];
+        setBriefSource(
+          allowedSources.includes(response.source) ? response.source : 'fallback'
+        );
       }
     } catch (err) {
-      setError(`AI reasoning error: ${err.message}`);
+      setBriefError(`AI reasoning error: ${err.message}`);
     } finally {
       setGeneratingBrief(false);
     }
@@ -168,12 +173,21 @@ export default function AlertDetailPage() {
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-center">
           {/* User & Telemetry Identifiers */}
           <div className="lg:col-span-2 space-y-2">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-2xl font-black font-mono text-slate-100 tracking-tight">
                 User {alert.user_id}
               </span>
               <SeverityBadge severity={alert.severity} />
               <StatusBadge status={alert.status} />
+              {alert.is_anomaly === false || alert.alert_type === 'INFORMATIONAL_OBSERVATION' ? (
+                <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 text-[10px] font-mono font-bold uppercase">
+                  Informational Observation
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-800 text-cyan-300 text-[10px] font-mono font-bold uppercase">
+                  Model Anomaly
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-slate-400">
@@ -188,7 +202,9 @@ export default function AlertDetailPage() {
             </div>
 
             <p className="text-xs text-slate-400 leading-relaxed font-mono pt-1">
-              Multi-vector anomaly detected by unsupervised Isolation Forest decision trees.
+              {alert.is_anomaly === false || alert.alert_type === 'INFORMATIONAL_OBSERVATION'
+                ? 'Elevated behavioral score observation recorded below the Isolation Forest anomaly threshold (not flagged as a model anomaly).'
+                : 'Multi-vector anomaly detected by unsupervised Isolation Forest decision trees.'}
             </p>
           </div>
 
@@ -377,7 +393,9 @@ export default function AlertDetailPage() {
         source={briefSource}
         generating={generatingBrief}
         canGenerate={isAnalyst}
-        onGenerate={isAnalyst ? handleGenerateBrief : undefined}
+        error={briefError}
+        onGenerate={isAnalyst ? () => handleGenerateBrief(false) : undefined}
+        onRegenerate={isAnalyst ? () => handleGenerateBrief(true) : undefined}
       />
 
       {/* Complete Feature Telemetry Breakdown */}

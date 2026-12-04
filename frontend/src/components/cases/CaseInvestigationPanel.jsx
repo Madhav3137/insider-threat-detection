@@ -19,18 +19,29 @@ import InvestigationMetadata from './InvestigationMetadata';
 
 export default function CaseInvestigationPanel({
   caseId: _caseId,
+  alerts = [],
   investigationData,
   loading = false,
   generating = false,
   error = null,
   onGenerate,
   isAnalyst = false,
+  checklistItems = {},
+  checklistLoading = false,
+  togglingStepIndex = null,
+  checklistError = null,
+  onToggleChecklistStep,
 }) {
   const brief = investigationData?.brief || null;
   const status = investigationData?.status || (brief ? 'GENERATED' : 'NOT_GENERATED');
   const isFallback = investigationData?.is_fallback || false;
   const ragMetadata = investigationData?.rag_metadata || null;
   const knowledgeSources = brief?.knowledge_sources || [];
+  const keyIndicators = Array.isArray(brief?.key_indicators) ? brief.key_indicators : [];
+  const supportingConcerns = Array.isArray(brief?.evidence_supporting_concern) ? brief.evidence_supporting_concern : [];
+  const analystQuestions = Array.isArray(brief?.analyst_questions) ? brief.analyst_questions : [];
+  const alertScores = alerts.map((a) => a.anomaly_score).filter((s) => typeof s === 'number');
+  const peakAlertScore = alertScores.length > 0 ? Math.max(...alertScores) : null;
 
   // Confidence calculation & display
   const rawConfidence = brief?.confidence;
@@ -187,27 +198,82 @@ export default function CaseInvestigationPanel({
               </p>
             </div>
 
-            {/* What Happened / Behavioral Story */}
-            <div className="space-y-1.5 pt-3 border-t border-slate-850">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Behavioral Telemetry Narrative</span>
-              </span>
+            {/* Actual Observed Telemetry Narrative */}
+            <div className="space-y-2 pt-3 border-t border-slate-850">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Actual Observed Telemetry</span>
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">
+                  {alerts.length} Linked Alert(s)
+                </span>
+              </div>
               <p className="text-xs text-slate-300 font-sans leading-relaxed whitespace-pre-wrap">
-                {brief.behavioral_story || brief.what_happened}
+                {brief.what_happened || brief.behavioral_story}
               </p>
+              {brief.behavioral_story && brief.what_happened && brief.behavioral_story !== brief.what_happened && (
+                <p className="text-xs text-slate-400 font-sans leading-relaxed whitespace-pre-wrap pt-1">
+                  {brief.behavioral_story}
+                </p>
+              )}
+              {supportingConcerns.length > 0 && (
+                <ul className="space-y-1 pt-1 pl-4 list-disc text-[11px] font-mono text-slate-300">
+                  {supportingConcerns.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              )}
             </div>
 
-            {/* ML Isolation Forest Explanation */}
-            {brief.ml_detection_explanation && (
-              <div className="space-y-1.5 pt-3 border-t border-slate-850">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Isolation Forest Model Analysis</span>
+            {/* Statistical Feature Deviations (Explicitly separated from Model Score and Playbook Guidance) */}
+            <div className="space-y-2 pt-3 border-t border-slate-850">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold">
+                  Statistical Feature Deviations
                 </span>
-                <p className="text-xs text-slate-300 font-mono leading-relaxed bg-slate-900/60 p-3 rounded border border-slate-800">
-                  {brief.ml_detection_explanation}
-                </p>
+                <span className="text-[10px] font-mono text-slate-500">
+                  {keyIndicators.length} Evaluated Metric(s)
+                </span>
+              </div>
+              {keyIndicators.length > 0 ? (
+                <div className="space-y-1.5">
+                  {keyIndicators.map((ind, idx) => (
+                    <div key={`${ind.feature}-${idx}`} className="p-2.5 rounded bg-slate-900/60 border border-slate-800 text-[11px] font-mono text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                      <div>
+                        <span className="text-cyan-300 font-bold">{ind.feature}</span>
+                        <span className="text-slate-400"> — {ind.interpretation}</span>
+                      </div>
+                      <span className="text-slate-400 whitespace-nowrap">
+                        obs: {ind.observed_value} | mean: {ind.baseline_mean} | z: {ind.z_score}σ
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-2.5 rounded bg-slate-900/40 border border-slate-800 text-[11px] font-mono text-slate-500">
+                  0 evaluated statistical feature deviations in linked alert telemetry.
+                </div>
+              )}
+            </div>
+
+            {/* Model Anomaly Score & Isolation Forest Analysis */}
+            {(brief.ml_detection_explanation || peakAlertScore !== null) && (
+              <div className="space-y-1.5 pt-3 border-t border-slate-850">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Model Anomaly Score & Isolation Forest Analysis</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono text-cyan-300">
+                    {peakAlertScore !== null ? `Peak Model Score: ${peakAlertScore.toFixed(1)}` : 'No Linked Model Score'}
+                  </span>
+                </div>
+                {brief.ml_detection_explanation && (
+                  <p className="text-xs text-slate-300 font-mono leading-relaxed bg-slate-900/60 p-3 rounded border border-slate-800">
+                    {brief.ml_detection_explanation}
+                  </p>
+                )}
               </div>
             )}
 
@@ -279,13 +345,13 @@ export default function CaseInvestigationPanel({
             <div className="bg-cyan-950/20 border border-cyan-900/40 rounded-xl p-4 space-y-2">
               <div className="flex items-center gap-2 text-cyan-300 font-mono text-xs font-bold uppercase tracking-wider">
                 <Lightbulb className="w-4 h-4 text-cyan-400" />
-                <span>How Retrieved Playbooks Inform This Investigation</span>
+                <span>Procedural Playbook Guidance (Not Incident Evidence)</span>
               </div>
               <p className="text-xs text-slate-300 font-sans leading-relaxed">
                 {brief.retrieved_knowledge_summary}
               </p>
-              <div className="text-[10px] font-mono text-slate-500 italic">
-                These retrieved playbooks provide procedural guidance relevant to the observed behavior.
+              <div className="text-[10px] font-mono text-amber-300/80 italic">
+                Note: Retrieved RAG documents supply procedural SOC guidance only and do not serve as telemetry proof of user activity.
               </div>
             </div>
           )}
@@ -296,11 +362,11 @@ export default function CaseInvestigationPanel({
               <div className="flex items-center gap-2">
                 <BookOpen className="w-4 h-4 text-cyan-400" />
                 <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-                  Security Knowledge Used ({knowledgeSources.length} Reference Playbook{knowledgeSources.length !== 1 ? 's' : ''})
+                  Procedural Reference Library ({knowledgeSources.length} Playbook Chunk{knowledgeSources.length !== 1 ? 's' : ''})
                 </h4>
               </div>
               <span className="text-[10px] font-mono text-slate-500">
-                Grounding References
+                Procedural Playbook Guidance (RAG)
               </span>
             </div>
 
@@ -326,11 +392,34 @@ export default function CaseInvestigationPanel({
             )}
           </div>
 
-          {/* Recommended Investigation Steps Checklist */}
-          <InvestigationSteps steps={brief.recommended_investigation_steps || []} />
+          {/* Recommended Investigation Steps Checklist (Procedural Guidance) */}
+          <InvestigationSteps
+            steps={brief.recommended_investigation_steps || []}
+            checklistItems={checklistItems}
+            loading={checklistLoading}
+            togglingStepIndex={togglingStepIndex}
+            error={checklistError}
+            onToggleStep={onToggleChecklistStep}
+            isAnalyst={isAnalyst}
+          />
+
+          {/* Targeted Analyst Questions */}
+          {analystQuestions.length > 0 && (
+            <div className="bg-slate-950/60 border border-slate-850 rounded-xl p-4 space-y-2">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-1.5">
+                <HelpCircle className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Analyst Follow-Up Questions</span>
+              </span>
+              <ul className="space-y-1 pl-4 list-disc text-xs font-sans text-slate-300">
+                {analystQuestions.map((q, idx) => (
+                  <li key={idx}>{q}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Evidence Gaps & Telemetry Limitations */}
-          <EvidenceGaps gaps={brief.evidence_gaps || brief.evidence_gaps_identified || []} />
+          <EvidenceGaps gaps={brief.evidence_gaps || []} />
 
           {/* Investigation Technical Details & RAG Metadata (Collapsible) */}
           <InvestigationMetadata

@@ -17,6 +17,8 @@ import {
   reopenCase,
   getCaseInvestigation,
   generateCaseInvestigation,
+  getCaseChecklist,
+  updateCaseChecklistStep,
 } from '../services/api';
 import { websocketService } from '../services/websocket';
 import { useAuth } from '../context/useAuth';
@@ -41,11 +43,15 @@ export default function CaseDetailPage() {
   const [error, setError] = useState(null);
   const [liveToast, setLiveToast] = useState(null);
 
-  // Investigation state
+  // Investigation & Checklist state
   const [investigationData, setInvestigationData] = useState(null);
   const [investigationLoading, setInvestigationLoading] = useState(false);
   const [generatingInvestigation, setGeneratingInvestigation] = useState(false);
   const [investigationError, setInvestigationError] = useState(null);
+  const [checklistItems, setChecklistItems] = useState({});
+  const [checklistLoading, setChecklistLoading] = useState(false);
+  const [togglingStepIndex, setTogglingStepIndex] = useState(null);
+  const [checklistError, setChecklistError] = useState(null);
 
   // Modals state
   const [showAssignModal, setShowAssignModal] = useState(false);
@@ -56,16 +62,91 @@ export default function CaseDetailPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState(null);
 
+  const mergeCaseUpdate = useCallback((prevCase, incomingCase) => {
+    if (!incomingCase) return prevCase;
+
+    const hasIncomingChecklist =
+      Object.prototype.hasOwnProperty.call(incomingCase, 'investigation_checklist') &&
+      incomingCase.investigation_checklist &&
+      typeof incomingCase.investigation_checklist === 'object' &&
+      !Array.isArray(incomingCase.investigation_checklist);
+
+    const preservedChecklist = !hasIncomingChecklist && prevCase?.investigation_checklist
+      ? { investigation_checklist: prevCase.investigation_checklist }
+      : {};
+
+    const rawIncoming = incomingCase.related_alerts || incomingCase.alerts_detail;
+    if (Array.isArray(rawIncoming)) {
+      const seen = new Set();
+      const deduped = rawIncoming.filter((a) => {
+        const key = a?.alert_id;
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return {
+        ...(prevCase || {}),
+        ...incomingCase,
+        ...preservedChecklist,
+        related_alerts: deduped,
+        alerts_detail: deduped,
+      };
+    }
+
+    const prevIds = prevCase?.related_alert_ids || [];
+    const nextIds = incomingCase.related_alert_ids || [];
+    const idsUnchanged =
+      prevIds.length === nextIds.length &&
+      prevIds.every((id, idx) => id === nextIds[idx]);
+
+    if (idsUnchanged && prevCase) {
+      const preserved = prevCase.related_alerts || prevCase.alerts_detail;
+      if (Array.isArray(preserved)) {
+        return {
+          ...(prevCase || {}),
+          ...incomingCase,
+          ...preservedChecklist,
+          related_alerts: preserved,
+          alerts_detail: preserved,
+        };
+      }
+    }
+
+    return {
+      ...(prevCase || {}),
+      ...incomingCase,
+      ...preservedChecklist,
+    };
+  }, []);
+
   const fetchCaseDetail = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const data = await getCase(caseId, { populate_alerts: true });
       setCaseData(data);
+      if (data?.investigation_checklist && typeof data.investigation_checklist === 'object') {
+        setChecklistItems(data.investigation_checklist);
+      }
     } catch (err) {
       setError(err.response?.data?.detail || err.message || `Case '${caseId}' not found.`);
     } finally {
       setLoading(false);
+    }
+  }, [caseId]);
+
+  const fetchChecklist = useCallback(async () => {
+    try {
+      setChecklistLoading(true);
+      setChecklistError(null);
+      const res = await getCaseChecklist(caseId);
+      if (res?.case_id === caseId) {
+        setChecklistItems(res.items || {});
+      }
+    } catch (err) {
+      setChecklistError(err.response?.data?.detail || err.message || 'Failed to load checklist state.');
+    } finally {
+      setChecklistLoading(false);
     }
   }, [caseId]);
 
@@ -92,14 +173,44 @@ export default function CaseDetailPage() {
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
+        setChecklistItems({});
+        setChecklistError(null);
+        setTogglingStepIndex(null);
         fetchCaseDetail();
         fetchInvestigation();
+        fetchChecklist();
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [fetchCaseDetail, fetchInvestigation]);
+  }, [fetchCaseDetail, fetchInvestigation, fetchChecklist]);
+
+  const handleToggleChecklistStep = async (stepIndex, completed, stepText) => {
+    if (!isAnalyst || togglingStepIndex !== null) return;
+    try {
+      setTogglingStepIndex(stepIndex);
+      setChecklistError(null);
+      const res = await updateCaseChecklistStep(caseId, {
+        step_index: stepIndex,
+        completed,
+        step_text: stepText,
+      });
+      if (res?.case_id === caseId) {
+        const updatedItems = res.items || {};
+        setChecklistItems(updatedItems);
+        setCaseData((prev) =>
+          prev ? { ...prev, investigation_checklist: updatedItems } : prev
+        );
+      }
+    } catch (err) {
+      setChecklistError(
+        err.response?.data?.detail || err.message || 'Failed to save checklist step.'
+      );
+    } finally {
+      setTogglingStepIndex(null);
+    }
+  };
 
   const handleGenerateInvestigation = async (isRegenerate = false) => {
     try {
@@ -114,6 +225,7 @@ export default function CaseDetailPage() {
       );
       setTimeout(() => setLiveToast(null), 4000);
       fetchCaseDetail();
+      fetchChecklist();
     } catch (err) {
       const msg = err.response?.data?.detail || err.message || 'Failed to generate investigation.';
       setInvestigationError(msg);
@@ -127,12 +239,24 @@ export default function CaseDetailPage() {
     const unsub = websocketService.subscribe((msg) => {
       if (!msg || !msg.type) return;
 
-      const eventCaseId = msg.case?.case_id || msg.case_id;
+      const eventCaseId = msg.case?.case_id || msg.case_id || msg.data?.case_id;
       if (eventCaseId === caseId) {
-        // Automatically sync updated case state without full reload
+        // Automatically sync updated case state without wiping populated alerts or omitted checklist
         if (msg.case) {
-          setCaseData(msg.case);
-        } else {
+          const incomingAlerts = msg.case.related_alerts || msg.case.alerts_detail;
+          setCaseData((prev) => mergeCaseUpdate(prev, msg.case));
+          if (
+            Object.prototype.hasOwnProperty.call(msg.case, 'investigation_checklist') &&
+            msg.case.investigation_checklist &&
+            typeof msg.case.investigation_checklist === 'object' &&
+            !Array.isArray(msg.case.investigation_checklist)
+          ) {
+            setChecklistItems(msg.case.investigation_checklist);
+          }
+          if (msg.type !== 'CASE_CHECKLIST_UPDATED' && !Array.isArray(incomingAlerts)) {
+            fetchCaseDetail();
+          }
+        } else if (msg.type !== 'CASE_CHECKLIST_UPDATED') {
           fetchCaseDetail();
         }
 
@@ -147,14 +271,14 @@ export default function CaseDetailPage() {
     });
 
     return () => unsub();
-  }, [caseId, fetchCaseDetail, fetchInvestigation]);
+  }, [caseId, fetchCaseDetail, fetchInvestigation, mergeCaseUpdate]);
 
   const handleCloseCase = async () => {
     try {
       setActionLoading(true);
       setActionError(null);
       const updated = await closeCase(caseId);
-      setCaseData(updated);
+      setCaseData((prev) => mergeCaseUpdate(prev, updated));
       setShowCloseModal(false);
       setLiveToast('Case successfully closed.');
       setTimeout(() => setLiveToast(null), 4000);
@@ -176,7 +300,7 @@ export default function CaseDetailPage() {
       setActionLoading(true);
       setActionError(null);
       const updated = await reopenCase(caseId, reopenReason.trim());
-      setCaseData(updated);
+      setCaseData((prev) => mergeCaseUpdate(prev, updated));
       setShowReopenModal(false);
       setReopenReason('');
       setLiveToast('Case reopened for active investigation.');
@@ -323,12 +447,18 @@ export default function CaseDetailPage() {
           {/* Grounded AI Investigation & Playbook Triage Panel */}
           <CaseInvestigationPanel
             caseId={caseId}
+            alerts={caseData.related_alerts || caseData.alerts_detail || []}
             investigationData={investigationData}
             loading={investigationLoading}
             generating={generatingInvestigation}
             error={investigationError}
             onGenerate={handleGenerateInvestigation}
             isAnalyst={isAnalyst}
+            checklistItems={checklistItems}
+            checklistLoading={checklistLoading}
+            togglingStepIndex={togglingStepIndex}
+            checklistError={checklistError}
+            onToggleChecklistStep={handleToggleChecklistStep}
           />
 
           {/* Associated Alerts Component */}
@@ -336,7 +466,7 @@ export default function CaseDetailPage() {
             caseId={caseId}
             relatedAlerts={caseData.related_alerts || caseData.alerts_detail || []}
             relatedAlertIds={caseData.related_alert_ids || []}
-            onAlertsChanged={(updated) => setCaseData(updated)}
+            onAlertsChanged={(updated) => setCaseData((prev) => mergeCaseUpdate(prev, updated))}
             isAnalyst={isAnalyst}
           />
 
@@ -344,7 +474,7 @@ export default function CaseDetailPage() {
           <CaseNotes
             caseId={caseId}
             notes={caseData.notes || []}
-            onNoteAdded={(updated) => setCaseData(updated)}
+            onNoteAdded={(updated) => setCaseData((prev) => mergeCaseUpdate(prev, updated))}
             isAnalyst={isAnalyst}
           />
 
@@ -394,7 +524,7 @@ export default function CaseDetailPage() {
           <CaseStatusActions
             caseData={caseData}
             isAnalyst={isAnalyst}
-            onStatusUpdated={(updated) => setCaseData(updated)}
+            onStatusUpdated={(updated) => setCaseData((prev) => mergeCaseUpdate(prev, updated))}
             onOpenResolveModal={() => setShowResolveModal(true)}
             onOpenCloseModal={() => setShowCloseModal(true)}
             onOpenReopenModal={() => setShowReopenModal(true)}
@@ -410,7 +540,7 @@ export default function CaseDetailPage() {
         isOpen={showAssignModal}
         onClose={() => setShowAssignModal(false)}
         caseId={caseId}
-        onAssigned={(updated) => setCaseData(updated)}
+        onAssigned={(updated) => setCaseData((prev) => mergeCaseUpdate(prev, updated))}
       />
 
       {/* Resolution Modal */}
@@ -418,7 +548,7 @@ export default function CaseDetailPage() {
         isOpen={showResolveModal}
         onClose={() => setShowResolveModal(false)}
         caseId={caseId}
-        onResolved={(updated) => setCaseData(updated)}
+        onResolved={(updated) => setCaseData((prev) => mergeCaseUpdate(prev, updated))}
       />
 
       {/* Close Case Confirmation Modal */}

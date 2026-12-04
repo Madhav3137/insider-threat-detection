@@ -478,6 +478,8 @@ class IngestionService:
             "observations_processed": 0,
             "users_processed": 0,
             "anomalies_detected": 0,
+            "anomaly_alerts_created": 0,
+            "informational_alerts_created": 0,
             "start_time": start_time,
             "completion_time": None,
             "error": None,
@@ -509,6 +511,8 @@ class IngestionService:
                         "observations_processed": 0,
                         "users_processed": 0,
                         "anomalies_detected": 0,
+                        "anomaly_alerts_created": 0,
+                        "informational_alerts_created": 0,
                         "completion_time": datetime.now(timezone.utc),
                     },
                 )
@@ -520,6 +524,8 @@ class IngestionService:
                     "users_processed": 0,
                     "anomalies_detected": 0,
                     "alerts_created": 0,
+                    "anomaly_alerts_created": 0,
+                    "informational_alerts_created": 0,
                 }
 
             # 5. Model Inference: Exact 20 Features, Existing Scaler & Isolation Forest
@@ -534,6 +540,8 @@ class IngestionService:
 
             # 6. Alert Creation and Persistence
             alerts_created = 0
+            anomaly_alerts_created = 0
+            informational_alerts_created = 0
             anomalies_count = 0
             model_version = predictor.metadata.get("model_name", "v1.0-primary-20feat")
 
@@ -547,8 +555,10 @@ class IngestionService:
                 if is_anomaly:
                     anomalies_count += 1
 
-                # Alert creation condition: flagged anomaly OR elevated severity (score >= 50.0)
-                # This ensures any notable behavioral deviation produces an alert.
+                # Alert / observation persistence rule:
+                # 1. is_anomaly=True (Isolation Forest binary outlier) -> ANOMALY_ALERT
+                # 2. is_anomaly=False and score >= 50.0 (elevated sub-threshold observation) -> INFORMATIONAL_OBSERVATION
+                # 3. Normal observations (is_anomaly=False and score < 50.0) -> No record persisted or broadcast
                 if is_anomaly or score >= 50.0:
                     deviations = predictor.explain_record(row)
                     formatted_deviations = [
@@ -563,6 +573,12 @@ class IngestionService:
                     ]
 
                     alert_features = {feat: float(row[feat]) for feat in PRODUCTION_FEATURES}
+                    alert_type = "ANOMALY_ALERT" if is_anomaly else "INFORMATIONAL_OBSERVATION"
+                    summary_reason = (
+                        "Anomalous behavioral activity flagged by Isolation Forest"
+                        if is_anomaly
+                        else "Elevated behavioral score observation (below model anomaly threshold)"
+                    )
 
                     alert_doc = {
                         "user_id": user_id,
@@ -570,18 +586,26 @@ class IngestionService:
                         "anomaly_score": score,
                         "severity": severity,
                         "is_anomaly": is_anomaly,
+                        "alert_type": alert_type,
+                        "summary_reason": summary_reason,
                         "features": alert_features,
                         "behavioral_deviations": formatted_deviations,
                         "model_version": model_version,
                         "source": "CERT_INGESTION",
                         "is_simulated": False,
                         "user_type": "CERT",
+                        "detection_id": detection_id,
+                        "ingestion_id": ingestion_id,
                         "status": "OPEN",
                     }
 
                     try:
                         await alert_service.create_alert(alert_doc)
                         alerts_created += 1
+                        if is_anomaly:
+                            anomaly_alerts_created += 1
+                        else:
+                            informational_alerts_created += 1
                     except Exception as e:
                         logger.warning("Failed to persist CERT alert for %s on %s: %s", user_id, date, str(e))
 
@@ -592,17 +616,20 @@ class IngestionService:
                 "observations_processed": n_observations,
                 "users_processed": n_users,
                 "anomalies_detected": anomalies_count,
+                "anomaly_alerts_created": anomaly_alerts_created,
+                "informational_alerts_created": informational_alerts_created,
                 "completion_time": completion_time,
             }
             await detection_job_repository.update_job(detection_id, update_data)
 
             logger.info(
-                "Batch detection %s completed: %d observations, %d users, %d anomalies, %d alerts.",
+                "Batch detection %s completed: %d observations, %d users, %d model anomalies (%d anomaly alerts, %d informational observations persisted).",
                 detection_id,
                 n_observations,
                 n_users,
                 anomalies_count,
-                alerts_created,
+                anomaly_alerts_created,
+                informational_alerts_created,
             )
 
             return {
@@ -614,6 +641,8 @@ class IngestionService:
                 "users_processed": n_users,
                 "anomalies_detected": anomalies_count,
                 "alerts_created": alerts_created,
+                "anomaly_alerts_created": anomaly_alerts_created,
+                "informational_alerts_created": informational_alerts_created,
                 "start_time": start_time,
                 "completion_time": completion_time,
             }

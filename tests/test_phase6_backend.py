@@ -398,3 +398,136 @@ def test_12_invalid_request_handling():
         # Invalid status enum
         r = client.patch("/api/v1/alerts/some_id/status", json={"status": "INVALID_STATE"}, headers=get_test_auth_headers())
         assert r.status_code == 422
+
+
+# -----------------------------------------------------------------------------
+# Test 13: Alert Incident Brief Regeneration, Cache Bypass & RBAC
+# -----------------------------------------------------------------------------
+
+@pytest.mark.anyio
+async def test_13_alert_explain_regeneration_bypasses_cache_and_enforces_rbac():
+    class MockBriefRepo:
+        def __init__(self):
+            self.docs = {}
+
+        async def get_brief(self, user_id, date, model_version):
+            return self.docs.get(f"{user_id}:{date}:{model_version}")
+
+        async def save_brief(self, user_id, date, model_version, brief_data, source="gemini"):
+            key = f"{user_id}:{date}:{model_version}"
+            doc = {
+                "user_id": user_id,
+                "date": date,
+                "model_version": model_version,
+                "brief": brief_data,
+                "source": source,
+            }
+            self.docs[key] = doc
+            return doc
+
+    initial_brief = {
+        "incident_summary": "Cached initial summary",
+        "risk_explanation": "Cached initial explanation",
+        "key_indicators": ["usb_connect_count: 5"],
+        "behavioral_story": "Initial story",
+        "possible_risk_categories": ["data_exfiltration"],
+        "recommended_investigation_steps": ["Check USB logs"],
+        "confidence": "medium",
+        "disclaimer": "This is an AI-generated investigation aid and does not establish malicious intent.",
+    }
+    fresh_brief = {
+        **initial_brief,
+        "incident_summary": "Fresh Gemini regenerated summary",
+        "confidence": "high",
+    }
+
+    mock_repo = MockAlertRepository()
+    mock_brief_repo = MockBriefRepo()
+    service = AlertService(repo=mock_repo, brief_repo=mock_brief_repo)
+
+    created = await service.create_alert({
+        "user_id": "REGEN_TEST_USR",
+        "date": "2011-05-10",
+        "anomaly_score": 88.5,
+        "severity": "CRITICAL",
+        "model_version": "v1.0-primary-20feat",
+    })
+    alert_id = created["alert_id"]
+
+    # Seed brief_repo directly with source='gemini' (simulating prior generation without alert field)
+    await mock_brief_repo.save_brief(
+        user_id="REGEN_TEST_USR",
+        date="2011-05-10",
+        model_version="v1.0-primary-20feat",
+        brief_data=initial_brief,
+        source="gemini",
+    )
+
+    with patch(
+        "app.services.alert_service.gemini_service.explain_incident",
+        new_callable=AsyncMock,
+    ) as mock_explain:
+        # 1. Non-regenerate DB cache hit returns source='cached' (never 'gemini')
+        res_cached = await service.explain_alert(alert_id, regenerate=False)
+        assert res_cached["source"] == "cached"
+        assert res_cached["incident_brief"]["incident_summary"] == "Cached initial summary"
+        assert mock_explain.await_count == 0
+
+        # 2. HTTP route RBAC + regenerate=true bypasses cache
+        mock_explain.return_value = {
+            "success": True,
+            "source": "gemini",
+            "incident_brief": fresh_brief,
+        }
+
+        async def fake_get_by_id(user_id):
+            if user_id == "viewer_id":
+                return {"user_id": "viewer_id", "email": "viewer@test.local", "role": "VIEWER", "is_active": True}
+            if user_id == "analyst_id":
+                return {"user_id": "analyst_id", "email": "analyst@test.local", "role": "ANALYST", "is_active": True}
+            return None
+
+        viewer_headers = {
+            "Authorization": f"Bearer {create_access_token(data={'sub': 'viewer_id', 'email': 'viewer@test.local', 'role': 'VIEWER'})}"
+        }
+        analyst_headers = {
+            "Authorization": f"Bearer {create_access_token(data={'sub': 'analyst_id', 'email': 'analyst@test.local', 'role': 'ANALYST'})}"
+        }
+
+        with patch("app.api.alert_routes.alert_service", service), \
+             patch("app.api.deps.user_repository.get_by_id", side_effect=fake_get_by_id):
+            with TestClient(app) as client:
+                # Unauthenticated is rejected (401)
+                r_unauth = client.post(f"/api/v1/alerts/{alert_id}/explain?regenerate=true")
+                assert r_unauth.status_code == 401
+
+                # VIEWER is forbidden (403)
+                r_viewer = client.post(
+                    f"/api/v1/alerts/{alert_id}/explain?regenerate=true",
+                    headers=viewer_headers,
+                )
+                assert r_viewer.status_code == 403
+
+                # ANALYST triggers cache-bypassed regeneration
+                r_regen = client.post(
+                    f"/api/v1/alerts/{alert_id}/explain?regenerate=true",
+                    headers=analyst_headers,
+                )
+                assert r_regen.status_code == 200
+                data_regen = r_regen.json()
+                assert data_regen["success"] is True
+                assert data_regen["source"] == "gemini"
+                assert data_regen["incident_brief"]["incident_summary"] == "Fresh Gemini regenerated summary"
+                assert mock_explain.await_count == 1
+                assert mock_explain.call_args.kwargs["force_regenerate"] is True
+
+                # Subsequent call without regenerate=true serves newly persisted cache
+                r_after = client.post(
+                    f"/api/v1/alerts/{alert_id}/explain",
+                    headers=analyst_headers,
+                )
+                assert r_after.status_code == 200
+                data_after = r_after.json()
+                assert data_after["source"] == "cached"
+                assert data_after["incident_brief"]["incident_summary"] == "Fresh Gemini regenerated summary"
+                assert mock_explain.await_count == 1

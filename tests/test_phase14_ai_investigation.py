@@ -601,3 +601,207 @@ def test_24_existing_case_functionality_regression(client: TestClient):
     dr = client.get(f"/api/v1/cases/{cid}", headers=headers)
     assert dr.status_code == 200
     assert len(dr.json()["timeline"]) >= 2
+
+
+def test_25_manual_unlinked_case_attribution_and_no_synthetic_features():
+    """25. Verify manual unlinked cases report 'Not attributed' and omit fabricated key_indicators."""
+    case = {"case_id": "CASE-MANUAL-001", "source": "MANUAL", "is_simulated": False, "affected_user_ids": []}
+    pkg = gemini_service.build_structured_evidence_package(case, [])
+    assert pkg["case"]["source"] == "MANUAL"
+    assert pkg["user"]["primary_user_id"] == "Not attributed"
+    assert pkg["user"]["user_type"] == "UNATTRIBUTED"
+
+    fb = gemini_service.generate_case_fallback_brief(pkg, retrieved_chunks=[])
+    assert fb["key_indicators"] == []
+    assert "not attributed" in fb["incident_summary"].lower()
+
+
+def test_26_gemini_config_passes_response_schema_and_strict_contract(client: TestClient):
+    """26. Verify investigate_case passes response_schema=CaseInvestigationBriefSchema and parses direct structured JSON."""
+    admin_tok = get_admin_token()
+    headers = {"Authorization": f"Bearer {admin_tok}"}
+    cr = client.post("/api/v1/cases", json={"title": "Schema Contract Test", "source": "MANUAL"}, headers=headers)
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    mock_brief = make_mock_gemini_brief()
+    mock_resp = MagicMock()
+    mock_resp.text = json.dumps(mock_brief)
+    captured = {}
+
+    def fake_generate_content(**kwargs):
+        captured["config"] = kwargs.get("config")
+        captured["contents"] = kwargs.get("contents", "")
+        return mock_resp
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = fake_generate_content
+
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaMockValidKey123"}), \
+         patch("google.genai.Client", return_value=mock_client):
+        res = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "SUCCESS"
+        assert data["is_fallback"] is False
+        assert data["brief"]["incident_summary"] == mock_brief["incident_summary"]
+        assert captured["config"] is not None
+        assert captured["config"].response_schema is CaseInvestigationBriefSchema
+        assert captured["config"].response_mime_type == "application/json"
+        assert "investigation_brief" in captured["contents"]
+
+
+def test_27_gemini_wrapped_investigation_brief_unwrapped_safely(client: TestClient):
+    """27. Verify wrapped {"investigation_brief": {...}} markdown-fenced responses unwrap cleanly and pass strict validation."""
+    admin_tok = get_admin_token()
+    headers = {"Authorization": f"Bearer {admin_tok}"}
+    cr = client.post("/api/v1/cases", json={"title": "Wrapped Brief Test", "source": "MANUAL"}, headers=headers)
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    wrapped_payload = {
+        "investigation_brief": make_mock_gemini_brief(),
+    }
+    mock_resp = MagicMock()
+    mock_resp.text = f"```json\n{json.dumps(wrapped_payload)}\n```"
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = mock_resp
+
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaMockValidKey123"}), \
+         patch("google.genai.Client", return_value=mock_client):
+        res = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "SUCCESS"
+        assert data["is_fallback"] is False
+        assert data["brief"]["incident_summary"] == wrapped_payload["investigation_brief"]["incident_summary"]
+        assert len(data["brief"]["key_indicators"]) == 1
+
+
+def test_28_gemini_missing_required_fields_triggers_fallback_not_fabrication(client: TestClient):
+    """28. Verify incomplete Gemini JSON missing required fields fails validation and uses fallback safely."""
+    admin_tok = get_admin_token()
+    headers = {"Authorization": f"Bearer {admin_tok}"}
+    cr = client.post("/api/v1/cases", json={"title": "Missing Fields Test", "source": "MANUAL"}, headers=headers)
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    incomplete_payload = {
+        "investigation_brief": {
+            "what_happened": "Only partial text returned.",
+            # missing required incident_summary, ml_detection_explanation, behavioral_story
+        }
+    }
+    mock_resp = MagicMock()
+    mock_resp.text = json.dumps(incomplete_payload)
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = mock_resp
+
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaMockValidKey123"}), \
+         patch("google.genai.Client", return_value=mock_client):
+        res = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "FALLBACK"
+        assert data["is_fallback"] is True
+        assert data["brief"]["key_indicators"] == []
+
+
+def test_29_gemini_invalid_json_triggers_fallback(client: TestClient):
+    """29. Verify malformed non-JSON Gemini response triggers fallback safely without crashing."""
+    admin_tok = get_admin_token()
+    headers = {"Authorization": f"Bearer {admin_tok}"}
+    cr = client.post("/api/v1/cases", json={"title": "Invalid JSON Test", "source": "MANUAL"}, headers=headers)
+    assert cr.status_code == 201
+    case_id = cr.json()["case_id"]
+
+    mock_resp = MagicMock()
+    mock_resp.text = "```json\n{bad json: [unclosed\n```"
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = mock_resp
+
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaMockValidKey123"}), \
+         patch("google.genai.Client", return_value=mock_client):
+        res = client.post(f"/api/v1/cases/{case_id}/investigate?force_regenerate=true", headers=headers)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "FALLBACK"
+        assert data["is_fallback"] is True
+
+
+def test_30_no_telemetry_or_zero_alert_metrics_does_not_promote_longitudinal_noise():
+    """30. Verify alert with 0 features/deviations ignores LOW longitudinal profile noise instead of reporting 8 deviations."""
+    case = {
+        "case_id": "CASE-20261204-0303",
+        "source": "CERT",
+        "is_simulated": False,
+        "affected_user_ids": ["EIS0041"],
+    }
+    alerts = [{
+        "alert_id": "6aafe17357b45df09f160a99",
+        "date": "2010-06-15",
+        "user_id": "EIS0041",
+        "anomaly_score": 97.2,
+        "severity": "CRITICAL",
+        "source": "CERT",
+        "features": {},
+        "behavioral_deviations": [],
+    }]
+    # Simulate 20-feature user_analytics_service payload where max z_score is 1.49 (signal=LOW)
+    longitudinal_low_noise = [
+        {"feature": f, "current_value": 5.0, "baseline_mean": 4.0, "z_score": 1.1 if f != "login_count" else 1.49, "direction": "ABOVE_BASELINE", "signal": "LOW"}
+        for f in PRODUCTION_FEATURES[:12]
+    ]
+
+    pkg = gemini_service.build_structured_evidence_package(
+        case=case,
+        alerts=alerts,
+        deviations=longitudinal_low_noise,
+    )
+    assert pkg["telemetry_status"]["evaluated_deviations_count"] == 0
+    assert pkg["telemetry_status"]["has_granular_feature_telemetry"] is False
+    assert pkg["top_deviations"] == []
+
+    # Same with no alerts at all + LOW longitudinal noise
+    pkg_no_alerts = gemini_service.build_structured_evidence_package(
+        case={"case_id": "CASE-EMPTY-TELEM", "source": "MANUAL", "affected_user_ids": []},
+        alerts=[],
+        deviations=longitudinal_low_noise,
+    )
+    assert pkg_no_alerts["top_deviations"] == []
+
+
+def test_31_fallback_without_deviations_reports_zero_deviations_and_no_fabricated_channels():
+    """31. Verify fallback for 0 evaluated metrics states 0 deviations accurately and avoids fake USB/email evidence."""
+    case = {
+        "case_id": "CASE-20261204-0303",
+        "source": "CERT",
+        "is_simulated": False,
+        "affected_user_ids": ["EIS0041"],
+    }
+    alerts = [{
+        "alert_id": "6aafe17357b45df09f160a99",
+        "date": "2010-06-15",
+        "user_id": "EIS0041",
+        "anomaly_score": 97.2,
+        "severity": "CRITICAL",
+        "source": "CERT",
+        "features": {},
+        "behavioral_deviations": [],
+    }]
+    pkg = gemini_service.build_structured_evidence_package(case=case, alerts=alerts, deviations=[])
+    fb = gemini_service.generate_case_fallback_brief(pkg, retrieved_chunks=[])
+
+    assert fb["key_indicators"] == []
+    assert "0 statistical behavioral feature deviation(s)" in fb["incident_summary"]
+    assert "97.2" in fb["incident_summary"]
+    assert "0 per-feature behavioral metrics" in fb["what_happened"]
+    assert "8 key behavioral" not in fb["incident_summary"]
+    assert "8 statistical deviations" not in fb["behavioral_story"]
+    assert not any("USB serial numbers" in step for step in fb["recommended_investigation_steps"])
+    assert not any("outbound email recipients" in step.lower() for step in fb["recommended_investigation_steps"])
+    assert fb["confidence"] == 0.40
+    assert "97.2" in fb["ml_detection_explanation"]

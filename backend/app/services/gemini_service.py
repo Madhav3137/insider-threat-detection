@@ -7,7 +7,10 @@ and provides deterministic local fallbacks when Gemini is unavailable.
 """
 
 import os
+import re
 import json
+import random
+import asyncio
 import logging
 import hashlib
 import time
@@ -28,6 +31,11 @@ from app.db.repositories import case_brief_repository
 logger = logging.getLogger("insider_threat.ai")
 
 MODEL_VERSION = "1.0.0"
+
+MAX_GEMINI_ATTEMPTS = 3
+GEMINI_RETRY_BASE_DELAY_SECONDS = 0.75
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+PERMANENT_HTTP_CODES = {400, 401, 403, 404}
 
 # Exact 20 production feature schema (Phase 12 / 13 authoritative specification)
 PRODUCTION_FEATURES = [
@@ -62,7 +70,17 @@ Only use the supplied structured evidence.
 Do not claim malicious intent merely because behavior is anomalous.
 Use objective security terminology: 'anomalous behavior', 'elevated risk', 'suspicious activity', 'requires investigation', 'possible indicator'. Avoid definitive accusations.
 Clearly distinguish observed evidence from possible interpretations.
-Return strictly valid JSON matching the requested schema without markdown backticks."""
+Return strictly valid JSON (without markdown backticks or wrapper keys) matching this exact top-level schema:
+{
+  "incident_summary": "<string: high-level factual summary of the anomalous behavior>",
+  "risk_explanation": "<string: technical explanation of operational and data security risks>",
+  "key_indicators": ["<string: primary behavioral deviation>", "..."],
+  "behavioral_story": "<string: chronological narrative of the observed user actions>",
+  "possible_risk_categories": ["<string: e.g. data_exfiltration, credential_abuse, unusual_access, after_hours_activity>", "..."],
+  "recommended_investigation_steps": ["<string: actionable Tier 1/2 SOC investigation step>", "..."],
+  "confidence": "<string: 'low', 'medium', or 'high'>",
+  "disclaimer": "<string: advisory disclaimer that this aid does not establish malicious intent>"
+}"""
 
 
 SOC_CASE_SYSTEM_PROMPT = """You are SentinelAI's SOC investigation assistant.
@@ -90,15 +108,19 @@ CRITICAL RESTRICTIONS, EVIDENCE BOUNDARIES & PROMPT-INJECTION DEFENSE:
 7. Use objective, measured security terminology:
    - Use 'The behavioral model flagged...' rather than 'The employee committed...'
    - Use 'This activity is consistent with...' rather than 'This proves...'
-8. Distinguish between telemetry sources:
+8. Distinguish between telemetry sources and evidence categories:
    - For CERT telemetry: refer to 'CERT dataset telemetry'.
    - For SIMULATOR telemetry: explicitly state 'synthetic simulation telemetry'.
    - For MIXED telemetry: explicitly state that evidence contains both real CERT-derived and simulated data.
+   - For MANUAL cases: explicitly state that no verified telemetry alert provenance is linked.
+   - Explicitly distinguish: (a) actual observed telemetry, (b) statistical feature deviations (top_deviations), (c) Isolation Forest model anomaly score, and (d) generic procedural playbook guidance.
 9. Analyst notes provided in the evidence package are human comments, NOT ground truth telemetry.
-10. Confidence semantics: Confidence score (0.0 to 1.0) strictly represents your confidence in the behavioral interpretation based on the completeness and consistency of the evidence, NEVER the probability that the user is malicious.
-11. Explicitly list evidence gaps (e.g. missing command execution logs, lack of badge swipe correlation, absence of email body contents).
-12. CITATIONS: In the 'knowledge_sources' field, cite ONLY documents and chunks that were actually provided in <RETRIEVED_SECURITY_KNOWLEDGE>. Never fabricate a citation. If no knowledge was retrieved or relevant, leave 'knowledge_sources' empty.
-13. Return strictly valid JSON conforming to the requested schema without markdown backticks."""
+10. Confidence semantics: Confidence score (0.0 to 1.0) strictly represents your confidence in the behavioral interpretation based on the completeness and consistency of the evidence, NEVER the probability that the user is malicious. Lower confidence when per-feature telemetry deviations are absent (0 evaluated metrics).
+11. Explicitly list evidence gaps (e.g. missing feature metrics/z-scores, missing command execution logs, lack of badge swipe correlation, absence of email body contents).
+12. ZERO DEVIATION HONESTY: If top_deviations is empty (0 evaluated statistical feature deviations), key_indicators MUST be an empty list [] and you MUST NOT claim specific behavioral metrics or channels deviated. State clearly when only a scalar anomaly score exists without per-feature breakdown.
+13. CITATIONS: In the 'knowledge_sources' field, cite ONLY documents and chunks that were actually provided in <RETRIEVED_SECURITY_KNOWLEDGE>. Never fabricate a citation. If no knowledge was retrieved or relevant, leave 'knowledge_sources' empty.
+14. Return strictly valid JSON as a SINGLE top-level object (NO outer 'investigation_brief' wrapper, NO markdown backticks) conforming to CaseInvestigationBriefSchema with exact keys:
+    incident_summary, what_happened, ml_detection_explanation, key_indicators, behavioral_story, possible_risk_categories, evidence_supporting_concern, evidence_gaps, recommended_investigation_steps, analyst_questions, confidence, knowledge_sources, retrieved_knowledge_summary, disclaimer."""
 
 
 
@@ -139,9 +161,190 @@ class GeminiThreatExplainer:
         key = self.api_key
         return bool(key and key != "your_gemini_api_key_here")
 
-    def _get_cache_key(self, user_id: str, date: str, model_version: Optional[str] = None) -> str:
+    def _get_cache_key(
+        self,
+        user_id: str,
+        date: str,
+        model_version: Optional[str] = None,
+        anomaly_score: Optional[float] = None,
+        features: Optional[Dict[str, Any]] = None,
+        deviations: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
         ver = model_version or MODEL_VERSION
-        return f"{user_id.strip().upper()}:{date.strip()}:{ver}"
+        base = f"{user_id.strip().upper()}:{date.strip()}:{ver}"
+        if anomaly_score is None and features is None and deviations is None:
+            return base
+        evidence_payload = {
+            "anomaly_score": float(anomaly_score) if anomaly_score is not None else None,
+            "features": features if isinstance(features, dict) else {},
+            "deviations": list(deviations) if isinstance(deviations, list) else [],
+        }
+        digest = hashlib.sha256(
+            json.dumps(evidence_payload, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()[:16]
+        return f"{base}:{digest}"
+
+    def _sanitize_error_for_log(self, exc: Exception) -> str:
+        """Sanitizes exception messages so API keys, JWTs, or bearer tokens are never logged."""
+        msg = str(exc) or type(exc).__name__
+        configured_key = self.api_key
+        if configured_key:
+            msg = msg.replace(configured_key, "[REDACTED_API_KEY]")
+        msg = re.sub(r"AIza[0-9A-Za-z_\-]+", "[REDACTED_API_KEY]", msg)
+        msg = re.sub(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", "Bearer [REDACTED_TOKEN]", msg, flags=re.IGNORECASE)
+        msg = re.sub(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+", "[REDACTED_JWT]", msg)
+        return msg[:240]
+
+    def _is_retryable_error(self, exc: Exception) -> bool:
+        """Classifies whether a Gemini SDK exception represents a transient, retryable failure."""
+        code = getattr(exc, "code", None)
+        if code is None:
+            code = getattr(exc, "status_code", None)
+        if isinstance(code, int):
+            if code in PERMANENT_HTTP_CODES:
+                return False
+            if code in RETRYABLE_HTTP_CODES:
+                return True
+
+        status = str(getattr(exc, "status", "") or "").upper()
+        if status in {"UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT"}:
+            return False
+        if status in {"UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL", "DEADLINE_EXCEEDED"}:
+            return True
+
+        msg = str(exc).lower()
+        permanent_markers = (
+            "api key",
+            "api_key_invalid",
+            "invalid key",
+            "invalid argument",
+            "unauthenticated",
+            "unauthorized",
+            "permission denied",
+            "permission_denied",
+            "not found",
+            "not_found",
+            "401",
+            "403",
+            "404",
+            "400",
+        )
+        if any(marker in msg for marker in permanent_markers):
+            return False
+
+        if isinstance(exc, (TimeoutError, ConnectionError)):
+            return True
+
+        retryable_markers = (
+            "503",
+            "429",
+            "unavailable",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "rate limit",
+            "too many requests",
+            "overloaded",
+            "temporarily",
+            "try again",
+            "quota exceeded",
+            "timed out",
+        )
+        return any(marker in msg for marker in retryable_markers)
+
+    def _parse_incident_brief_response(self, raw_text: str) -> Dict[str, Any]:
+        """Safely strips markdown code fences and parses a Gemini IncidentBrief JSON object.
+
+        Does NOT invent or substitute missing incident facts; enforces strict
+        Pydantic schema validation afterwards.
+        """
+        cleaned = raw_text.strip()
+        fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, re.IGNORECASE)
+        if fence_match:
+            cleaned = fence_match.group(1).strip()
+
+        parsed: Any = json.loads(cleaned)
+
+        # Safely unwrap single-element array or wrapper object without fabricating fields
+        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+            parsed = parsed[0]
+
+        if isinstance(parsed, dict) and "incident_summary" not in parsed:
+            for wrapper_key in ("incident_brief", "brief"):
+                nested = parsed.get(wrapper_key)
+                if isinstance(nested, dict) and "incident_summary" in nested:
+                    parsed = nested
+                    break
+
+        if not isinstance(parsed, dict):
+            raise ValueError("Gemini JSON response must be a JSON object matching IncidentBriefSchema.")
+
+        # Normalize confidence casing/whitespace only when already provided as a string
+        normalized = dict(parsed)
+        if isinstance(normalized.get("confidence"), str):
+            normalized["confidence"] = normalized["confidence"].strip().lower()
+
+        return IncidentBriefSchema.model_validate(normalized).model_dump()
+
+    async def _generate_content_with_retry(
+        self,
+        client: Any,
+        contents: str,
+        config: Any,
+        context_label: str,
+    ) -> Any:
+        """Calls Gemini generate_content with bounded retries and exponential backoff + jitter."""
+        max_attempts = MAX_GEMINI_ATTEMPTS
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = client.models.generate_content(
+                    model=self.model_name,
+                    contents=contents,
+                    config=config,
+                )
+                if attempt > 1:
+                    logger.info(
+                        "Gemini request succeeded for %s (%s) on attempt %d/%d.",
+                        context_label,
+                        self.model_name,
+                        attempt,
+                        max_attempts,
+                    )
+                return response
+            except Exception as exc:
+                safe_err = self._sanitize_error_for_log(exc)
+                if not self._is_retryable_error(exc):
+                    logger.error(
+                        "Gemini non-retryable failure for %s (%s) on attempt %d/%d (%s). Skipping retries.",
+                        context_label,
+                        self.model_name,
+                        attempt,
+                        max_attempts,
+                        safe_err,
+                    )
+                    raise
+                if attempt >= max_attempts:
+                    logger.error(
+                        "Gemini retries exhausted for %s (%s) after %d attempts (%s).",
+                        context_label,
+                        self.model_name,
+                        max_attempts,
+                        safe_err,
+                    )
+                    raise
+                base = GEMINI_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+                delay = base + random.uniform(0.0, base * 0.5)
+                logger.warning(
+                    "Temporary Gemini failure for %s (%s) on attempt %d/%d (%s). Retrying in %.2fs...",
+                    context_label,
+                    self.model_name,
+                    attempt,
+                    max_attempts,
+                    safe_err,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+        raise RuntimeError("Unexpected termination of Gemini retry loop.")
 
     def generate_fallback_brief(
         self,
@@ -221,12 +424,30 @@ class GeminiThreatExplainer:
         features: Dict[str, Any],
         deviations: List[Dict[str, Any]],
         model_version: Optional[str] = None,
+        force_regenerate: bool = False,
     ) -> Dict[str, Any]:
         """Explains an anomalous incident via Gemini API or graceful fallback."""
-        cache_key = self._get_cache_key(user_id, date, model_version)
-        if cache_key in self._cache:
-            logger.info("Serving incident explanation from cache for %s", cache_key)
-            return self._cache[cache_key]
+        cache_key = self._get_cache_key(
+            user_id,
+            date,
+            model_version,
+            anomaly_score=anomaly_score,
+            features=features,
+            deviations=deviations,
+        )
+        if not force_regenerate and cache_key in self._cache:
+            cached_res = self._cache[cache_key]
+            if (
+                isinstance(cached_res, dict)
+                and cached_res.get("source") == "gemini"
+                and cached_res.get("incident_brief")
+            ):
+                logger.info("Serving incident explanation from cache for %s", cache_key)
+                return {
+                    "success": True,
+                    "source": "cached",
+                    "incident_brief": cached_res["incident_brief"],
+                }
 
         # Structure the sanitized payload for Gemini (strictly numerical & metadata, no raw logs)
         structured_evidence = {
@@ -237,13 +458,11 @@ class GeminiThreatExplainer:
             "observed_feature_counts": features,
         }
 
-        # Check API key configuration
+        # Check API key configuration (never cache deterministic fallback responses)
         if not self.is_configured():
             logger.warning("GEMINI_API_KEY is missing or unconfigured. Using deterministic fallback explanation.")
             brief = self.generate_fallback_brief(user_id, date, anomaly_score, features, deviations)
-            res = {"success": True, "source": "fallback", "incident_brief": brief}
-            self._cache[cache_key] = res
-            return res
+            return {"success": True, "source": "fallback", "incident_brief": brief}
 
         # Attempt Gemini API call
         try:
@@ -253,21 +472,25 @@ class GeminiThreatExplainer:
             client = genai.Client(api_key=self.api_key)
             user_prompt = (
                 f"Please analyze the following structured behavioral evidence for user {user_id} on {date} "
-                f"and generate an incident brief matching the requested JSON schema:\n\n"
+                f"and return a single JSON object with exact keys: incident_summary, risk_explanation, "
+                f"key_indicators, behavioral_story, possible_risk_categories, "
+                f"recommended_investigation_steps, confidence, and disclaimer.\n\n"
                 f"{json.dumps(structured_evidence, indent=2)}"
             )
 
             config = types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
                 response_mime_type="application/json",
+                response_schema=IncidentBriefSchema,
                 temperature=0.2,
             )
 
             logger.info("Requesting incident explanation from Gemini (%s)...", self.model_name)
-            response = client.models.generate_content(
-                model=self.model_name,
+            response = await self._generate_content_with_retry(
+                client=client,
                 contents=user_prompt,
                 config=config,
+                context_label=f"alert {user_id}:{date}",
             )
 
             raw_text = response.text
@@ -293,17 +516,7 @@ class GeminiThreatExplainer:
                         "The response may have been filtered by safety filters or produced no text output."
                     )
 
-            raw_text = raw_text.strip()
-            if raw_text.startswith("```json"):
-                raw_text = raw_text[7:]
-            if raw_text.startswith("```"):
-                raw_text = raw_text[3:]
-            if raw_text.endswith("```"):
-                raw_text = raw_text[:-3]
-
-            parsed_data = json.loads(raw_text.strip())
-            # Validate schema
-            validated_brief = IncidentBriefSchema(**parsed_data).model_dump()
+            validated_brief = self._parse_incident_brief_response(raw_text)
 
             res = {"success": True, "source": "gemini", "incident_brief": validated_brief}
             self._cache[cache_key] = res
@@ -311,11 +524,12 @@ class GeminiThreatExplainer:
             return res
 
         except Exception as e:
-            logger.error("Gemini API call or JSON parsing failed: %s. Falling back to local generation.", str(e))
+            logger.error(
+                "Gemini API call or JSON parsing failed: %s. Falling back to local generation.",
+                self._sanitize_error_for_log(e),
+            )
             fallback_brief = self.generate_fallback_brief(user_id, date, anomaly_score, features, deviations)
-            res = {"success": True, "source": "fallback", "incident_brief": fallback_brief}
-            self._cache[cache_key] = res
-            return res
+            return {"success": True, "source": "fallback", "incident_brief": fallback_brief}
 
     # -------------------------------------------------------------------------
     # Phase 14A: Advanced SOC Case Investigation Pipeline
@@ -338,7 +552,7 @@ class GeminiThreatExplainer:
         - Explicit labeling of telemetry source context (CERT, SIMULATOR, MIXED).
         """
         case_id = case.get("case_id", "")
-        source = str(case.get("source", "CERT")).upper()
+        source = str(case.get("source", "MANUAL")).upper()
         is_simulated = bool(case.get("is_simulated", False))
 
         # 1. Source Context Labeling
@@ -348,6 +562,9 @@ class GeminiThreatExplainer:
         elif source == "MIXED":
             source_desc = "Mixed evidence package containing both real CERT dataset telemetry and synthetic simulation data."
             data_origin = "MIXED"
+        elif source == "MANUAL":
+            source_desc = "Manually created case without verified linked telemetry alert provenance."
+            data_origin = "MANUAL"
         else:
             source_desc = "Real CERT insider threat dataset benchmark telemetry."
             data_origin = "CERT"
@@ -364,13 +581,17 @@ class GeminiThreatExplainer:
             "telemetry_source_context": source_desc,
         }
 
-        # 3. Affected User Context
+        # 3. Affected User Context (never fabricate user attribution)
         affected_user_ids = case.get("affected_user_ids", [])
-        primary_user_id = affected_user_ids[0] if affected_user_ids else "UNKNOWN"
+        primary_user_id = affected_user_ids[0] if affected_user_ids else "Not attributed"
         user_info = {
             "primary_user_id": primary_user_id,
             "all_affected_users": affected_user_ids,
-            "user_type": "SIMULATED_USER" if is_simulated else "CERT_ENTERPRISE_USER",
+            "user_type": (
+                "UNATTRIBUTED"
+                if not affected_user_ids
+                else ("SIMULATED_USER" if is_simulated else "CERT_ENTERPRISE_USER")
+            ),
         }
 
         # 4. Correlated Alerts (sorted chronologically)
@@ -446,9 +667,38 @@ class GeminiThreatExplainer:
                         "direction": direction,
                     }
 
-        # Top deviations sorted by absolute z-score
+        # Filter & rank deviations strictly from actual alert-observed telemetry.
+        # Do NOT promote longitudinal user-profile baseline noise (e.g. LOW signals < 1.5σ)
+        # into alert-level deviations when linked alerts report 0 features / 0 deviations.
+        raw_longitudinal = deviations or []
+        significant_longitudinal = [
+            d for d in raw_longitudinal
+            if d.get("feature") in PRODUCTION_FEATURES
+            and abs(float(d.get("std_deviation", d.get("z_score", 0.0)))) >= 1.5
+            and str(d.get("signal", "")).upper() != "LOW"
+            and str(d.get("direction", "")).upper() != "NORMAL"
+        ]
+
+        if aggregated_deviations:
+            deviation_candidates = aggregated_deviations
+        elif chronological_alerts and not aggregated_features and not aggregated_deviations:
+            # Linked alerts explicitly carry 0 evaluated behavioral feature metrics/deviations
+            deviation_candidates = []
+        else:
+            # Only accept statistically meaningful caller-supplied deviations when no alert deviations exist
+            deviation_candidates = significant_longitudinal if significant_longitudinal else [
+                d for d in raw_longitudinal
+                if d.get("feature") in PRODUCTION_FEATURES
+                and (
+                    "z_score" not in d and "std_deviation" not in d
+                    or abs(float(d.get("std_deviation", d.get("z_score", 0.0)))) >= 1.5
+                )
+                and str(d.get("signal", "")).upper() != "LOW"
+                and str(d.get("direction", "")).upper() != "NORMAL"
+            ]
+
         top_deviations = sorted(
-            aggregated_deviations if aggregated_deviations else (deviations or []),
+            deviation_candidates,
             key=lambda x: abs(float(x.get("std_deviation", x.get("z_score", 0.0)))),
             reverse=True
         )[:8]
@@ -464,12 +714,25 @@ class GeminiThreatExplainer:
                     "z_score": round(float(td.get("std_deviation", td.get("z_score", 0.0))), 2),
                 })
 
-        # 6. Historical Context from Phase 12 Profile
+        # 6. Historical Context from Phase 12 Profile (separate from alert telemetry)
         hist_ctx = {
             "total_historical_observations": user_profile.get("observation_count", 0) if user_profile else 0,
             "total_historical_alerts": user_profile.get("total_alerts", len(alerts)) if user_profile else len(alerts),
             "recent_risk_score": user_profile.get("risk_score", 0.0) if user_profile else 0.0,
             "risk_tier": user_profile.get("risk_level", "LOW") if user_profile else "LOW",
+            "significant_longitudinal_deviations": [
+                {
+                    "feature": d.get("feature"),
+                    "current_value": d.get("current_value", d.get("value", 0)),
+                    "baseline_mean": round(float(d.get("baseline_mean", d.get("training_mean", 0.0))), 2),
+                    "z_score": round(float(d.get("z_score", d.get("std_deviation", 0.0))), 2),
+                }
+                for d in sorted(
+                    significant_longitudinal,
+                    key=lambda x: abs(float(x.get("std_deviation", x.get("z_score", 0.0)))),
+                    reverse=True,
+                )[:5]
+            ],
         }
 
         # 7. Existing Analyst Notes (strictly identified as HUMAN comments, not telemetry)
@@ -489,6 +752,12 @@ class GeminiThreatExplainer:
         package = {
             "case": case_summary,
             "user": user_info,
+            "telemetry_status": {
+                "linked_alerts_count": len(chronological_alerts),
+                "evaluated_alert_features_count": len(aggregated_features),
+                "evaluated_deviations_count": len(sanitized_deviations),
+                "has_granular_feature_telemetry": bool(aggregated_features or sanitized_deviations),
+            },
             "correlated_alerts": chronological_alerts,
             "behavioral_features": baseline_metrics,
             "top_deviations": sanitized_deviations,
@@ -578,26 +847,43 @@ class GeminiThreatExplainer:
         evidence_package: Dict[str, Any],
         retrieved_chunks: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
-        """Generates a comprehensive deterministic, rule-based SOC investigation brief."""
+        """Generates a deterministic, evidence-grounded SOC investigation brief without fabricating metrics."""
         case = evidence_package.get("case", {})
         user = evidence_package.get("user", {})
         alerts = evidence_package.get("correlated_alerts", [])
         top_devs = evidence_package.get("top_deviations", [])
-        source = case.get("source", "CERT")
+        source = case.get("source", "MANUAL")
         case_id = case.get("case_id", "UNKNOWN_CASE")
-        primary_user = user.get("primary_user_id", "UNKNOWN_USER")
+        primary_user = user.get("primary_user_id") or "Not attributed"
+
+        scores = [
+            float(a["anomaly_score"])
+            for a in alerts
+            if isinstance(a.get("anomaly_score"), (int, float))
+        ]
+        peak_score = round(max(scores), 2) if scores else None
 
         key_indicators = []
         risk_categories_set = set()
         supporting_concerns = []
+        observed_channels = set()
 
         for dev in top_devs:
-            feat = dev.get("feature", "unknown_metric")
+            feat = dev.get("feature")
+            if not feat:
+                continue
             obs = dev.get("observed_value", 0)
-            mean = dev.get("baseline_mean", 0.0)
-            z = dev.get("z_score", 0.0)
+            mean = float(dev.get("baseline_mean", 0.0))
+            z = float(dev.get("z_score", 0.0))
 
-            interp = f"Elevated activity observed ({obs} vs baseline mean of {mean}, deviation of +{z}σ)."
+            if z > 0:
+                delta_text = f"+{z}σ above baseline mean"
+            elif z < 0:
+                delta_text = f"{z}σ below baseline mean"
+            else:
+                delta_text = f"aligned with baseline mean ({z}σ)"
+
+            interp = f"Observed {obs} vs baseline mean of {mean} ({delta_text})."
             key_indicators.append({
                 "feature": feat,
                 "observed_value": obs,
@@ -605,81 +891,170 @@ class GeminiThreatExplainer:
                 "z_score": z,
                 "interpretation": interp,
             })
-            supporting_concerns.append(f"{feat.replace('_', ' ')}: {obs} events (+{z}σ above expected baseline).")
+            supporting_concerns.append(
+                f"Statistical deviation — {feat.replace('_', ' ')}: {obs} ({delta_text} of {mean})."
+            )
 
             if "usb" in feat or "file" in feat:
-                risk_categories_set.add(("unusual_removable_media_activity", "Abnormal USB storage or file copy telemetry observed."))
-                risk_categories_set.add(("unusual_data_transfer_behavior", "High volume of files copied relative to historical profile."))
+                observed_channels.add("removable_media")
+                risk_categories_set.add(("unusual_removable_media_activity", "USB storage or file copy feature deviation recorded in telemetry."))
+                risk_categories_set.add(("unusual_data_transfer_behavior", "File copy volume diverged from user historical baseline."))
             if "after_hours" in feat or "weekend" in feat:
-                risk_categories_set.add(("unusual_after_hours_activity", "Logins or operations detected outside core business schedule."))
+                observed_channels.add("after_hours")
+                risk_categories_set.add(("unusual_after_hours_activity", "Login or operational counts outside core business hours recorded."))
             if "computer" in feat or "device" in feat:
-                risk_categories_set.add(("unusual_access_behavior", "Activity originating across anomalous workstations or computers."))
+                observed_channels.add("devices")
+                risk_categories_set.add(("unusual_access_behavior", "Workstation or device count diverged from historical profile."))
             if "email" in feat:
-                risk_categories_set.add(("unusual_email_behavior", "Outbound email volume or attachment count exceeds historical norms."))
+                observed_channels.add("email")
+                risk_categories_set.add(("unusual_email_behavior", "Email volume or attachment metrics diverged from baseline."))
             if "web" in feat or "domain" in feat:
-                risk_categories_set.add(("unusual_web_activity", "HTTP requests or domain access patterns deviate from peer group."))
+                observed_channels.add("web")
+                risk_categories_set.add(("unusual_web_activity", "HTTP requests or visited domain metrics diverged from peer baseline."))
 
-        if not risk_categories_set:
-            risk_categories_set.add(("unusual_access_behavior", "Statistical outlier detected across multi-vector feature profile."))
+        if key_indicators and not risk_categories_set:
+            risk_categories_set.add(("unusual_access_behavior", "Statistical outlier recorded across evaluated behavioral feature(s)."))
 
-        possible_risk_categories = [
-            {"category": cat, "evidence": ev, "confidence": 0.70}
-            for cat, ev in sorted(list(risk_categories_set), key=lambda x: x[0])
-        ]
+        if key_indicators:
+            possible_risk_categories = [
+                {"category": cat, "evidence": ev, "confidence": 0.70}
+                for cat, ev in sorted(list(risk_categories_set), key=lambda x: x[0])
+            ]
+        elif alerts:
+            possible_risk_categories = [
+                {
+                    "category": "unclassified_behavioral_anomaly",
+                    "evidence": (
+                        f"Isolation Forest model score ({peak_score if peak_score is not None else 'N/A'}) flagged "
+                        f"{len(alerts)} alert(s), but 0 per-feature statistical deviations are attached."
+                    ),
+                    "confidence": 0.40,
+                }
+            ]
+        else:
+            possible_risk_categories = [
+                {
+                    "category": "unverified_manual_case",
+                    "evidence": "No linked anomaly alerts or statistical feature deviations are attached to this case.",
+                    "confidence": 0.25,
+                }
+            ]
 
         source_note = (
             "synthetic simulation telemetry" if source == "SIMULATOR"
             else ("mixed CERT and simulated telemetry" if source == "MIXED"
-                  else "CERT dataset telemetry")
+                  else ("manual unlinked case context (no telemetry alerts linked)" if source == "MANUAL"
+                        else "CERT dataset telemetry"))
         )
 
         alert_dates = [a.get("date") for a in alerts if a.get("date")]
-        date_str = ", ".join(alert_dates) if alert_dates else "recorded evaluation intervals"
+        date_str = ", ".join(alert_dates) if alert_dates else "unlinked / no telemetry dates recorded"
+        score_clause = (
+            f" with peak Isolation Forest anomaly score {peak_score}"
+            if peak_score is not None
+            else ""
+        )
 
         incident_summary = (
-            f"Case {case_id} involves {len(alerts)} anomalous observation(s) attributed to user {primary_user} "
-            f"across {date_str} based on {source_note}. The unsupervised Isolation Forest flagged significant "
-            f"behavioral outliers across {len(top_devs)} key behavioral feature(s)."
+            f"Case {case_id} involves {len(alerts)} correlated anomaly observation(s) "
+            f"({f'attributed to {primary_user}' if primary_user != 'Not attributed' else 'subject not attributed'}) "
+            f"across {date_str} under {source_note}{score_clause}. "
+            f"{len(key_indicators)} statistical behavioral feature deviation(s) evaluated in linked alert telemetry."
         )
 
-        what_happened = (
-            f"Multi-vector behavioral activity attributed to {primary_user} crossed statistical outlier thresholds. "
-            f"The user profile exhibited {len(alerts)} flagged alert session(s) with anomalous metrics concentrated in "
-            f"{', '.join(k['feature'].replace('_', ' ') for k in key_indicators[:3]) if key_indicators else 'primary attributes'}."
-        )
+        if key_indicators:
+            what_happened = (
+                f"Observed alert telemetry attributed to {primary_user} recorded {len(alerts)} flagged session(s) "
+                f"on {date_str}{score_clause}, with {len(key_indicators)} evaluated feature deviation(s) concentrated in "
+                f"{', '.join(k['feature'].replace('_', ' ') for k in key_indicators[:3])}."
+            )
+            behavioral_story = (
+                f"During the monitored period ({date_str}), activity for {primary_user} showed "
+                f"{len(key_indicators)} statistical feature deviation(s) relative to baseline distributions across "
+                f"{', '.join(k['feature'].replace('_', ' ') for k in key_indicators[:3])}."
+            )
+        elif alerts:
+            what_happened = (
+                f"Observed alert telemetry attributed to {primary_user} contains {len(alerts)} flagged alert record(s) "
+                f"on {date_str}{score_clause}. However, 0 per-feature behavioral metrics or baseline z-score deviations "
+                f"are recorded in the attached alert telemetry."
+            )
+            behavioral_story = (
+                f"On {date_str}, the behavioral model recorded {len(alerts)} alert(s) for {primary_user}{score_clause}. "
+                f"No per-feature counts or channel-level statistical deviations are present in the attached alert payload, "
+                f"so specific behavioral channels cannot be inferred from telemetry alone."
+            )
+            supporting_concerns.extend([
+                f"Model alert telemetry — {a.get('date', 'unknown date')} ({a.get('severity', 'MEDIUM')}): "
+                f"Isolation Forest anomaly score {a.get('anomaly_score', 0.0)}; 0 evaluated feature deviations attached."
+                for a in alerts[:5]
+            ])
+        else:
+            what_happened = (
+                f"No correlated telemetry alerts or evaluated behavioral feature metrics are linked to case {case_id} "
+                f"(attribution: {primary_user}; source: {source_note})."
+            )
+            behavioral_story = (
+                f"No telemetry events or feature deviations have been attached to case {case_id}. "
+                f"Only case metadata and analyst-supplied context are currently available."
+            )
 
-        ml_explanation = (
-            f"The Isolation Forest algorithm isolates anomalies by constructing random decision trees over the 20-dimensional "
-            f"behavioral feature vector. Anomalous user-days require significantly fewer tree splits to isolate than normal "
-            f"workday baselines, yielding elevated anomaly scores across the observed dates."
-        )
+        if peak_score is not None:
+            ml_explanation = (
+                f"The Isolation Forest model assigned a peak anomaly score of {peak_score} across {len(alerts)} linked alert(s). "
+                + (
+                    f"Feature-level isolation was evaluated across {len(key_indicators)} statistical deviation(s)."
+                    if key_indicators
+                    else "Granular 20-feature counts and per-feature baseline deviations are absent from the linked alert record(s)."
+                )
+            )
+        else:
+            ml_explanation = (
+                "No Isolation Forest alert score or 20-feature telemetry vector is attached to this case yet."
+            )
 
-        behavioral_story = (
-            f"During the monitored period ({date_str}), activity for {primary_user} departed from baseline distributions. "
-            f"Observed actions included {len(top_devs)} statistical deviations exceeding peer thresholds, indicating concentrated "
-            f"spikes in specific operational channels."
-        )
-
-        evidence_gaps = [
+        evidence_gaps = []
+        if not key_indicators:
+            evidence_gaps.append(
+                "Granular 20-feature behavioral counts and per-feature statistical baseline z-scores are absent from linked alert telemetry (0 evaluated metrics)."
+            )
+        if not alerts:
+            evidence_gaps.append(
+                "No correlated ML detection alerts are linked to verify behavioral timestamps or anomaly scores."
+            )
+        evidence_gaps.extend([
             "Process execution trees and command-line arguments are not captured in the current feature schema.",
             "Physical badge access swipe timestamps are not correlated with endpoint session times.",
             "Outbound email body content, full subject lines, and file hashes are not present in telemetry.",
             "Business authorization records and pre-approved maintenance windows have not been confirmed.",
-        ]
+        ])
 
+        subject_label = primary_user if primary_user != "Not attributed" else "the relevant account"
         recommended_steps = [
-            f"Review workstation endpoint security logs for user {primary_user} during anomalous intervals.",
-            "Verify with the relevant team lead or manager whether high-volume or off-hours tasks had prior authorization.",
-            "Cross-reference removable media activity with corporate asset inventory and USB serial numbers.",
-            "Audit domain controller authentication logs for concurrent logins or abnormal lateral movement.",
-            "Check outbound email recipients against approved external partner domain whitelists.",
+            f"Procedural guidance: Review workstation endpoint and authentication logs for {subject_label} during {date_str}.",
+            "Procedural guidance: Verify with the relevant team lead or manager whether activity on flagged dates had prior business authorization.",
+            "Procedural guidance: Retrieve complete 20-feature daily behavioral records if per-feature deviations are missing from the alert payload."
+            if not key_indicators
+            else "Procedural guidance: Audit domain controller authentication logs for concurrent logins or abnormal lateral movement.",
         ]
+        if "removable_media" in observed_channels:
+            recommended_steps.append(
+                "Procedural guidance (triggered by USB/file metrics): Cross-reference removable media activity with corporate asset inventory and USB serial numbers."
+            )
+        if "email" in observed_channels:
+            recommended_steps.append(
+                "Procedural guidance (triggered by email metrics): Check outbound email recipients against approved external partner domain whitelists."
+            )
+        if "web" in observed_channels:
+            recommended_steps.append(
+                "Procedural guidance (triggered by web metrics): Inspect proxy/DNS logs for anomalous external domain destinations."
+            )
 
         analyst_questions = [
-            f"Did user {primary_user} have an approved business justification for the observed deviations?",
-            "Were the devices and host computers used authorized for the user's role?",
-            "Is there any indication of compromised credentials or simultaneous sessions from disparate locations?",
-            "Do historical peer group baselines in the same department show similar operational spikes?",
+            f"Did {subject_label} have an approved business justification for the flagged session window?",
+            "Were any workstations, hosts, or accounts accessed from unexpected locations or times?",
+            "Is there any indication of compromised credentials or concurrent sessions?",
+            "Can additional raw SIEM/EDR telemetry supply the missing behavioral feature breakdown?",
         ]
 
         # Knowledge sources from retrieved chunks if available
@@ -701,30 +1076,28 @@ class GeminiThreatExplainer:
             titles = sorted(list(set(k["title"] for k in knowledge_sources if k.get("title"))))
             title_clause = f" referencing {', '.join(titles)}" if titles else ""
             retrieved_knowledge_summary = (
-                f"Procedural guidance synthesized from {len(knowledge_sources)} knowledge chunk(s){title_clause} across "
-                f"{', '.join(cats)} playbook(s). Standard incident runbooks recommend validating asset identity, "
-                f"verifying supervisor authorization for abnormal hours/transfers, inspecting host forensic artifacts, "
-                f"and escalating unresolved multi-signal anomalies."
+                f"Generic procedural guidance (not observed incident telemetry) retrieved from {len(knowledge_sources)} "
+                f"knowledge chunk(s){title_clause} across {', '.join(cats)} playbook(s)."
             )
+
+        fallback_confidence = 0.75 if key_indicators else (0.40 if alerts else 0.25)
 
         return {
             "incident_summary": incident_summary,
             "what_happened": what_happened,
             "ml_detection_explanation": ml_explanation,
-            "key_indicators": key_indicators if key_indicators else [{
-                "feature": "total_events",
-                "observed_value": 0,
-                "baseline_mean": 0.0,
-                "z_score": 0.0,
-                "interpretation": "Aggregate feature anomaly across multi-dimensional vector.",
-            }],
+            "key_indicators": key_indicators,
             "behavioral_story": behavioral_story,
             "possible_risk_categories": possible_risk_categories,
-            "evidence_supporting_concern": supporting_concerns if supporting_concerns else ["Multi-dimensional outlier score."],
+            "evidence_supporting_concern": (
+                supporting_concerns
+                if supporting_concerns
+                else ["No linked anomaly alerts or statistical feature deviations are attached to this case yet."]
+            ),
             "evidence_gaps": evidence_gaps,
             "recommended_investigation_steps": recommended_steps,
             "analyst_questions": analyst_questions,
-            "confidence": 0.75,
+            "confidence": fallback_confidence,
             "knowledge_sources": knowledge_sources,
             "retrieved_knowledge_summary": retrieved_knowledge_summary,
             "disclaimer": "AI-generated investigation assistance is unavailable. This summary is based on SentinelAI's existing behavioral detection evidence and does not establish malicious intent.",
@@ -733,12 +1106,115 @@ class GeminiThreatExplainer:
     def _build_investigation_prompt(self, evidence_pkg: Dict[str, Any], retrieved_chunks: List[Dict[str, Any]]) -> str:
         """Constructs strictly bounded prompt isolating telemetry facts from retrieved security knowledge."""
         case_id = evidence_pkg.get("case", {}).get("case_id", "UNKNOWN_CASE")
+        top_devs_count = len(evidence_pkg.get("top_deviations", []) or [])
+        alerts_count = len(evidence_pkg.get("correlated_alerts", []) or [])
         return (
-            f"Please analyze the following telemetry evidence and retrieved operational security knowledge for case {case_id} "
-            f"and generate a grounded AI investigation brief matching the requested JSON schema.\n\n"
+            f"Analyze the telemetry evidence and procedural knowledge below for case {case_id}.\n"
+            f"Telemetry summary: {alerts_count} correlated alert(s), {top_devs_count} evaluated statistical feature deviation(s).\n"
+            f"Return a SINGLE top-level JSON object (do NOT wrap it inside an 'investigation_brief' key) with these exact fields:\n"
+            f"incident_summary, what_happened, ml_detection_explanation, key_indicators, behavioral_story, "
+            f"possible_risk_categories, evidence_supporting_concern, evidence_gaps, recommended_investigation_steps, "
+            f"analyst_questions, confidence, knowledge_sources, retrieved_knowledge_summary, disclaimer.\n"
+            f"If top_deviations is empty (0 deviations), key_indicators MUST be [] and you must NOT fabricate feature deviations.\n\n"
             f"<TELEMETRY_EVIDENCE>\n{json.dumps(evidence_pkg, indent=2)}\n</TELEMETRY_EVIDENCE>\n\n"
             f"<RETRIEVED_SECURITY_KNOWLEDGE>\n{json.dumps(retrieved_chunks, indent=2)}\n</RETRIEVED_SECURITY_KNOWLEDGE>"
         )
+
+    def _parse_case_investigation_response(
+        self,
+        raw_text: str,
+        retrieved_chunks: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Safely normalizes, unwraps explicit container keys if present, grounds citations, and validates CaseInvestigationBriefSchema."""
+        cleaned = (raw_text or "").strip()
+        fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, flags=re.IGNORECASE)
+        if fence_match:
+            cleaned = fence_match.group(1).strip()
+
+        parsed_data: Any = json.loads(cleaned)
+
+        if isinstance(parsed_data, list) and len(parsed_data) == 1 and isinstance(parsed_data[0], dict):
+            parsed_data = parsed_data[0]
+
+        # Explicitly unwrap `investigation_brief` or `brief` wrapper if Gemini returned one
+        if isinstance(parsed_data, dict) and "incident_summary" not in parsed_data:
+            for wrapper_key in ("investigation_brief", "brief"):
+                nested = parsed_data.get(wrapper_key)
+                if isinstance(nested, dict) and "incident_summary" in nested:
+                    outer_extras = {
+                        k: v for k, v in parsed_data.items()
+                        if k != wrapper_key and k in CaseInvestigationBriefSchema.model_fields and k not in nested
+                    }
+                    merged = {**outer_extras, **nested}
+                    logger.info("Unwrapped nested '%s' container from Gemini case response.", wrapper_key)
+                    parsed_data = merged
+                    break
+
+        if not isinstance(parsed_data, dict):
+            raise ValueError("Gemini JSON response must be a JSON object matching CaseInvestigationBriefSchema.")
+
+        normalized = dict(parsed_data)
+
+        # Normalization of confidence only if model returns string tier (high/medium/low)
+        if "confidence" in normalized and isinstance(normalized["confidence"], str):
+            conf_map = {"high": 0.85, "medium": 0.70, "low": 0.40}
+            mapped = conf_map.get(normalized["confidence"].strip().lower())
+            if mapped is not None:
+                normalized["confidence"] = mapped
+
+        # Normalization of possible_risk_categories confidence if string tier
+        if "possible_risk_categories" in normalized and isinstance(normalized["possible_risk_categories"], list):
+            updated_cats = []
+            for prc in normalized["possible_risk_categories"]:
+                if isinstance(prc, dict) and isinstance(prc.get("confidence"), str):
+                    prc_copy = dict(prc)
+                    conf_map = {"high": 0.85, "medium": 0.70, "low": 0.40}
+                    mapped = conf_map.get(prc_copy["confidence"].strip().lower())
+                    if mapped is not None:
+                        prc_copy["confidence"] = mapped
+                    updated_cats.append(prc_copy)
+                else:
+                    updated_cats.append(prc)
+            normalized["possible_risk_categories"] = updated_cats
+
+        # Source citation grounding validation: verify cited document IDs were actually retrieved
+        chunks_list = retrieved_chunks or []
+        valid_doc_ids = {c.get("document_id") for c in chunks_list if c.get("document_id")}
+        final_sources = []
+        raw_sources = normalized.get("knowledge_sources", [])
+        if isinstance(raw_sources, list) and raw_sources:
+            for s in raw_sources:
+                if isinstance(s, dict) and s.get("document_id") in valid_doc_ids:
+                    matched = next((c for c in chunks_list if c.get("document_id") == s.get("document_id")), None)
+                    final_sources.append({
+                        "document_id": s.get("document_id"),
+                        "title": s.get("title") or (matched.get("title") if matched else "Security Playbook"),
+                        "category": s.get("category") or (matched.get("category") if matched else "GENERAL"),
+                        "section": s.get("section") or (matched.get("section") if matched else "Investigation Guidance"),
+                        "chunk_index": s.get("chunk_index") if s.get("chunk_index") is not None else (matched.get("chunk_index", 0) if matched else 0),
+                        "similarity_score": s.get("similarity_score") if s.get("similarity_score") is not None else (matched.get("similarity_score", 0.0) if matched else 0.0),
+                    })
+
+        if not final_sources and chunks_list:
+            for c in chunks_list:
+                final_sources.append({
+                    "document_id": c.get("document_id"),
+                    "title": c.get("title"),
+                    "category": c.get("category"),
+                    "section": c.get("section"),
+                    "chunk_index": c.get("chunk_index", 0),
+                    "similarity_score": c.get("similarity_score", 0.0),
+                })
+        normalized["knowledge_sources"] = final_sources
+
+        if not normalized.get("retrieved_knowledge_summary") and final_sources:
+            cats = sorted(list(set(s["category"] for s in final_sources)))
+            normalized["retrieved_knowledge_summary"] = (
+                f"Generic procedural guidance (not observed incident telemetry) synthesized from {len(final_sources)} "
+                f"playbook section(s) across {', '.join(cats)} security domains."
+            )
+
+        return CaseInvestigationBriefSchema.model_validate(normalized).model_dump()
 
     async def investigate_case(
         self,
@@ -862,15 +1338,17 @@ class GeminiThreatExplainer:
             config = types.GenerateContentConfig(
                 system_instruction=SOC_CASE_SYSTEM_PROMPT,
                 response_mime_type="application/json",
+                response_schema=CaseInvestigationBriefSchema,
                 temperature=0.2,
             )
 
             logger.info("Requesting case investigation brief from Gemini (%s) for %s (RAG chunks: %d)...",
                         self.model_name, case_id, len(retrieved_chunks))
-            response = client.models.generate_content(
-                model=self.model_name,
+            response = await self._generate_content_with_retry(
+                client=client,
                 contents=user_prompt,
                 config=config,
+                context_label=f"case {case_id}",
             )
 
             raw_text = response.text
@@ -894,75 +1372,10 @@ class GeminiThreatExplainer:
                         f"Gemini returned an empty or blocked response (finish_reason: {finish_reason or 'UNKNOWN'})."
                     )
 
-            raw_text = raw_text.strip()
-            if raw_text.startswith("```json"):
-                raw_text = raw_text[7:]
-            if raw_text.startswith("```"):
-                raw_text = raw_text[3:]
-            if raw_text.endswith("```"):
-                raw_text = raw_text[:-3]
-
-            parsed_data = json.loads(raw_text.strip())
-
-            # Normalization of confidence if model returns string
-            if "confidence" in parsed_data:
-                conf_val = parsed_data["confidence"]
-                if isinstance(conf_val, str):
-                    conf_map = {"high": 0.85, "medium": 0.70, "low": 0.40}
-                    parsed_data["confidence"] = conf_map.get(conf_val.lower(), 0.70)
-                elif isinstance(conf_val, (int, float)):
-                    parsed_data["confidence"] = max(0.0, min(1.0, float(conf_val)))
-
-            # Normalization of possible_risk_categories confidence if needed
-            if "possible_risk_categories" in parsed_data and isinstance(parsed_data["possible_risk_categories"], list):
-                for prc in parsed_data["possible_risk_categories"]:
-                    if isinstance(prc, dict) and "confidence" in prc:
-                        c = prc["confidence"]
-                        if isinstance(c, str):
-                            conf_map = {"high": 0.85, "medium": 0.70, "low": 0.40}
-                            prc["confidence"] = conf_map.get(c.lower(), 0.70)
-                        elif isinstance(c, (int, float)):
-                            prc["confidence"] = max(0.0, min(1.0, float(c)))
-
-            # Source citation grounding validation: verify cited document IDs were actually retrieved
-            valid_doc_ids = {c["document_id"] for c in retrieved_chunks}
-            final_sources = []
-            raw_sources = parsed_data.get("knowledge_sources", [])
-            if isinstance(raw_sources, list) and raw_sources:
-                for s in raw_sources:
-                    if isinstance(s, dict) and s.get("document_id") in valid_doc_ids:
-                        matched = next((c for c in retrieved_chunks if c["document_id"] == s.get("document_id")), None)
-                        final_sources.append({
-                            "document_id": s.get("document_id"),
-                            "title": s.get("title") or (matched.get("title") if matched else "Security Playbook"),
-                            "category": s.get("category") or (matched.get("category") if matched else "GENERAL"),
-                            "section": s.get("section") or (matched.get("section") if matched else "Investigation Guidance"),
-                            "chunk_index": s.get("chunk_index") if s.get("chunk_index") is not None else (matched.get("chunk_index", 0) if matched else 0),
-                            "similarity_score": s.get("similarity_score") if s.get("similarity_score") is not None else (matched.get("similarity_score", 0.0) if matched else 0.0),
-                        })
-
-            # If model returned no citations or invalid ones, but chunks were retrieved, populate from retrieved chunks
-            if not final_sources and retrieved_chunks:
-                for c in retrieved_chunks:
-                    final_sources.append({
-                        "document_id": c.get("document_id"),
-                        "title": c.get("title"),
-                        "category": c.get("category"),
-                        "section": c.get("section"),
-                        "chunk_index": c.get("chunk_index", 0),
-                        "similarity_score": c.get("similarity_score", 0.0),
-                    })
-            parsed_data["knowledge_sources"] = final_sources
-
-            if not parsed_data.get("retrieved_knowledge_summary") and final_sources:
-                cats = sorted(list(set(s["category"] for s in final_sources)))
-                parsed_data["retrieved_knowledge_summary"] = (
-                    f"Operational guidance synthesized from {len(final_sources)} playbook section(s) "
-                    f"across {', '.join(cats)} security domains."
-                )
-
-            # Validate against CaseInvestigationBriefSchema
-            validated_brief = CaseInvestigationBriefSchema(**parsed_data).model_dump()
+            validated_brief = self._parse_case_investigation_response(
+                raw_text=raw_text,
+                retrieved_chunks=retrieved_chunks,
+            )
 
             brief_doc = {
                 "case_id": case_id,
@@ -987,7 +1400,11 @@ class GeminiThreatExplainer:
             return brief_doc
 
         except Exception as e:
-            logger.error("Gemini API call or JSON parsing failed for case %s: %s. Falling back to rule-based generation.", case_id, str(e))
+            logger.error(
+                "Gemini API call or JSON parsing failed for case %s: %s. Falling back to rule-based generation.",
+                case_id,
+                self._sanitize_error_for_log(e),
+            )
             fallback_brief = self.generate_case_fallback_brief(evidence_pkg, retrieved_chunks=retrieved_chunks)
             validated_brief = CaseInvestigationBriefSchema(**fallback_brief).model_dump()
             brief_doc = {

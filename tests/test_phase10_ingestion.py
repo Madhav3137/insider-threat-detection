@@ -516,3 +516,239 @@ def test_21_failure_state_recorded_correctly():
         res = client.post("/api/v1/ingestion/ING_NON_EXISTENT/process", headers=headers)
         assert res.status_code == 404
         assert "not found" in res.json()["detail"].lower()
+
+
+# -----------------------------------------------------------------------------
+# Test 22: Elevated Sub-Threshold Observation Classified as Informational (0 Anomalies)
+# -----------------------------------------------------------------------------
+
+def test_22_elevated_subthreshold_observation_classified_informational():
+    """Score >= 50 with anomaly_flag=False persists INFORMATIONAL_OBSERVATION without mislabeling as model anomaly."""
+    csv_subthreshold = (
+        "id,date,user,pc,activity\n"
+        + "\n".join([f"{{OBS-{i}}},01/05/2010 02:{i % 60:02d}:00,CERT_0AF82C_TEST,PC-{1000 + i % 5},Logon" for i in range(45)])
+        + "\n"
+    )
+    with TestClient(app) as client:
+        token = get_analyst_token(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        with client.websocket_connect(f"/api/v1/ws/alerts?token={token}") as ws:
+            _ = ws.receive_json()  # greeting
+
+            up_res = client.post(
+                "/api/v1/ingestion/upload",
+                files={"file": ("cert_CERT_0AF82C_test.csv", csv_subthreshold.encode("utf-8"), "text/csv")},
+                data={"file_type": "logon"},
+                headers=headers,
+            )
+            assert up_res.status_code == 201
+            job_id = up_res.json()["job"]["ingestion_id"]
+
+            proc_res = client.post(f"/api/v1/ingestion/{job_id}/process", headers=headers)
+            assert proc_res.status_code == 200
+            pdata = proc_res.json()
+            assert pdata["job"]["anomalies_detected"] == 0
+            assert pdata["job"]["anomaly_alerts_created"] == 0
+            assert pdata["job"]["informational_alerts_created"] == 1
+            assert pdata["anomaly_alerts_created"] == 0
+            assert pdata["informational_alerts_created"] == 1
+            assert pdata["alerts_created"] == 1
+
+            ws_event = ws.receive_json()
+            assert ws_event["type"] == "NEW_ALERT"
+            assert ws_event["alert"]["user_id"] == "CERT_0AF82C_TEST"
+            assert ws_event["alert"]["is_anomaly"] is False
+            assert ws_event["alert"]["alert_type"] == "INFORMATIONAL_OBSERVATION"
+            assert "below model anomaly threshold" in ws_event["alert"]["summary_reason"].lower()
+
+        # Verify persisted alert exposes is_anomaly=False and respects is_anomaly API filters
+        res_all = client.get("/api/v1/alerts?user_id=CERT_0AF82C_TEST", headers=headers)
+        assert res_all.status_code == 200
+        items = res_all.json()["items"]
+        assert len(items) == 1
+        assert items[0]["is_anomaly"] is False
+        assert items[0]["alert_type"] == "INFORMATIONAL_OBSERVATION"
+        assert items[0]["severity"] == "MEDIUM"
+
+        res_anom_only = client.get("/api/v1/alerts?user_id=CERT_0AF82C_TEST&is_anomaly=true", headers=headers)
+        assert res_anom_only.status_code == 200
+        assert res_anom_only.json()["total"] == 0
+
+        res_info_only = client.get("/api/v1/alerts?user_id=CERT_0AF82C_TEST&is_anomaly=false", headers=headers)
+        assert res_info_only.status_code == 200
+        assert res_info_only.json()["total"] == 1
+
+
+# -----------------------------------------------------------------------------
+# Test 23: Truly Normal User-Day Observation Creates Zero Alerts
+# -----------------------------------------------------------------------------
+
+def test_23_normal_observation_creates_zero_alerts():
+    """Normal baseline telemetry (score < 50, anomaly_flag=False) creates no alerts and emits no anomaly notifications."""
+    normal_http_csv = (
+        "id,date,user,pc,url,content\n"
+        + "\n".join([f"{{NH-{i}}},01/05/2010 10:{i:02d}:00,CERT_NORMAL_DAY,PC-1000,http://site{i}.com/page,ok" for i in range(25)])
+        + "\n"
+    )
+    with TestClient(app) as client:
+        token = get_analyst_token(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        up_res = client.post(
+            "/api/v1/ingestion/upload",
+            files={"file": ("http_normal.csv", normal_http_csv.encode("utf-8"), "text/csv")},
+            data={"file_type": "http"},
+            headers=headers,
+        )
+        assert up_res.status_code == 201
+        job_id = up_res.json()["job"]["ingestion_id"]
+
+        proc_res = client.post(f"/api/v1/ingestion/{job_id}/process", headers=headers)
+        assert proc_res.status_code == 200
+        pdata = proc_res.json()
+        assert pdata["job"]["observations_processed"] == 1
+        assert pdata["job"]["anomalies_detected"] == 0
+        assert pdata["alerts_created"] == 0
+        assert pdata["anomaly_alerts_created"] == 0
+        assert pdata["informational_alerts_created"] == 0
+
+        res_alerts = client.get("/api/v1/alerts?user_id=CERT_NORMAL_DAY", headers=headers)
+        assert res_alerts.status_code == 200
+        assert res_alerts.json()["total"] == 0
+
+
+# -----------------------------------------------------------------------------
+# Test 24: Genuine Isolation Forest Anomaly Creates ANOMALY_ALERT & Remains Idempotent
+# -----------------------------------------------------------------------------
+
+def test_24_genuine_isolation_forest_anomaly_and_idempotency():
+    """Genuine Isolation Forest outlier (is_anomaly=True) creates ANOMALY_ALERT, broadcasts it, and upserts idempotently."""
+    anomalous_email_csv = (
+        "id,date,user,pc,to,cc,bcc,from,size,attachments,content\n"
+        + "\n".join([f"{{EA-{i}}},01/05/2010 02:{i % 60:02d}:00,CERT_TRUE_ANOM,PC-1000,ext@gmail.com,,,u@d.com,2000000,5,hi" for i in range(50)])
+        + "\n"
+    )
+    with TestClient(app) as client:
+        token = get_analyst_token(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        with client.websocket_connect(f"/api/v1/ws/alerts?token={token}") as ws:
+            _ = ws.receive_json()
+
+            up_res = client.post(
+                "/api/v1/ingestion/upload",
+                files={"file": ("email_true_anom.csv", anomalous_email_csv.encode("utf-8"), "text/csv")},
+                data={"file_type": "email"},
+                headers=headers,
+            )
+            assert up_res.status_code == 201
+            job_id = up_res.json()["job"]["ingestion_id"]
+
+            # Run 1
+            proc1 = client.post(f"/api/v1/ingestion/{job_id}/process", headers=headers)
+            assert proc1.status_code == 200
+            p1 = proc1.json()
+            assert p1["job"]["anomalies_detected"] == 1
+            assert p1["job"]["anomaly_alerts_created"] == 1
+            assert p1["job"]["informational_alerts_created"] == 0
+            assert p1["alerts_created"] == 1
+
+            ws_event = ws.receive_json()
+            assert ws_event["type"] == "NEW_ALERT"
+            assert ws_event["alert"]["user_id"] == "CERT_TRUE_ANOM"
+            assert ws_event["alert"]["is_anomaly"] is True
+            assert ws_event["alert"]["alert_type"] == "ANOMALY_ALERT"
+
+        res1 = client.get("/api/v1/alerts?user_id=CERT_TRUE_ANOM&is_anomaly=true", headers=headers)
+        assert res1.status_code == 200
+        assert res1.json()["total"] == 1
+        first_alert_id = res1.json()["items"][0]["alert_id"]
+        assert res1.json()["items"][0]["is_anomaly"] is True
+        assert res1.json()["items"][0]["alert_type"] == "ANOMALY_ALERT"
+
+        # Run 2 (idempotent repeat processing)
+        proc2 = client.post(f"/api/v1/ingestion/{job_id}/process", headers=headers)
+        assert proc2.status_code == 200
+        res2 = client.get("/api/v1/alerts?user_id=CERT_TRUE_ANOM", headers=headers)
+        assert res2.status_code == 200
+        assert res2.json()["total"] == 1
+        assert res2.json()["items"][0]["alert_id"] == first_alert_id
+
+
+def test_25_duplicate_cert_ingestion_does_not_rebroadcast_new_alert():
+    """Re-processing identical CERT telemetry does not broadcast NEW_ALERT twice, while new alerts still broadcast once."""
+    from unittest.mock import patch
+    from app.services.realtime_service import realtime_service
+
+    tag = uuid.uuid4().hex[:6].upper()
+    u1 = f"CERT_NODUP1_{tag}"
+    u2 = f"CERT_NODUP2_{tag}"
+
+    csv_u1 = (
+        "id,date,user,pc,to,cc,bcc,from,size,attachments,content\n"
+        + "\n".join([f"{{D1-{i}}},01/05/2010 02:{i % 60:02d}:00,{u1},PC-1000,ext@gmail.com,,,u@d.com,2000000,5,hi" for i in range(50)])
+        + "\n"
+    )
+    csv_u2 = (
+        "id,date,user,pc,to,cc,bcc,from,size,attachments,content\n"
+        + "\n".join([f"{{D2-{i}}},01/05/2010 02:{i % 60:02d}:00,{u2},PC-1000,ext@gmail.com,,,u@d.com,2000000,5,hi" for i in range(50)])
+        + "\n"
+    )
+
+    emitted_events = []
+    orig_broadcast = realtime_service.broadcast
+
+    async def spy_broadcast(payload):
+        emitted_events.append(payload)
+        return await orig_broadcast(payload)
+
+    with TestClient(app) as client, patch.object(realtime_service, "broadcast", side_effect=spy_broadcast):
+        token = get_analyst_token(client)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        with client.websocket_connect(f"/api/v1/ws/alerts?token={token}") as ws:
+            _ = ws.receive_json()  # greeting
+
+            # 1. Upload & process first alert -> exactly one NEW_ALERT
+            up1 = client.post(
+                "/api/v1/ingestion/upload",
+                files={"file": (f"email_{tag}_1.csv", csv_u1.encode("utf-8"), "text/csv")},
+                data={"file_type": "email"},
+                headers=headers,
+            )
+            assert up1.status_code == 201
+            job1 = up1.json()["job"]["ingestion_id"]
+
+            p1 = client.post(f"/api/v1/ingestion/{job1}/process", headers=headers)
+            assert p1.status_code == 200
+            ev1 = ws.receive_json()
+            assert ev1["type"] == "NEW_ALERT"
+            assert ev1["alert"]["user_id"] == u1
+
+            # 2. Re-process exact same job twice -> ZERO additional NEW_ALERT / ALERT_UPDATE events
+            count_before_dup = len(emitted_events)
+            p1_dup = client.post(f"/api/v1/ingestion/{job1}/process", headers=headers)
+            assert p1_dup.status_code == 200
+            assert len(emitted_events) == count_before_dup
+
+            # 3. Upload & process distinct second CERT user alert -> immediately receives NEW_ALERT for u2
+            up2 = client.post(
+                "/api/v1/ingestion/upload",
+                files={"file": (f"email_{tag}_2.csv", csv_u2.encode("utf-8"), "text/csv")},
+                data={"file_type": "email"},
+                headers=headers,
+            )
+            assert up2.status_code == 201
+            job2 = up2.json()["job"]["ingestion_id"]
+
+            p2 = client.post(f"/api/v1/ingestion/{job2}/process", headers=headers)
+            assert p2.status_code == 200
+            ev2 = ws.receive_json()
+            assert ev2["type"] == "NEW_ALERT"
+            assert ev2["alert"]["user_id"] == u2
+
+    u1_new_events = [e for e in emitted_events if e.get("type") == "NEW_ALERT" and e.get("alert", {}).get("user_id") == u1]
+    u2_new_events = [e for e in emitted_events if e.get("type") == "NEW_ALERT" and e.get("alert", {}).get("user_id") == u2]
+    assert len(u1_new_events) == 1
+    assert len(u2_new_events) == 1
