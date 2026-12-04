@@ -1,7 +1,10 @@
 import os
+import logging
 from typing import List
 from pathlib import Path
 from dotenv import load_dotenv
+
+logger = logging.getLogger("insider_threat.config")
 
 # Base Directory of Project
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -79,13 +82,21 @@ class Settings:
         self.GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
         raw_jwt_secret = os.getenv("JWT_SECRET", "").strip()
-        if self.ENVIRONMENT == "production" and (
-            not raw_jwt_secret or raw_jwt_secret in PLACEHOLDER_JWT_SECRETS
-        ):
-            raise ValueError(
-                "JWT_SECRET environment variable must be explicitly configured when ENVIRONMENT=production."
-            )
-        self.JWT_SECRET = raw_jwt_secret or DEFAULT_DEV_JWT_SECRET
+        if self.ENVIRONMENT == "production":
+            if not raw_jwt_secret or raw_jwt_secret in PLACEHOLDER_JWT_SECRETS:
+                raise ValueError(
+                    "JWT_SECRET environment variable must be explicitly configured when ENVIRONMENT=production."
+                )
+            if len(raw_jwt_secret) < 32:
+                raise ValueError(
+                    "JWT_SECRET must be at least 32 characters long when ENVIRONMENT=production."
+                )
+            self.JWT_SECRET = raw_jwt_secret
+        elif not raw_jwt_secret or raw_jwt_secret in PLACEHOLDER_JWT_SECRETS:
+            logger.warning("Using default insecure development JWT secret. Do not use in production.")
+            self.JWT_SECRET = raw_jwt_secret or DEFAULT_DEV_JWT_SECRET
+        else:
+            self.JWT_SECRET = raw_jwt_secret
         self.JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
         self.JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 

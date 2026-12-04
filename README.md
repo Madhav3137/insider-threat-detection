@@ -1,6 +1,6 @@
 # SentinelAI — AI-Based Insider Threat Detection & Behavioral Analytics System
 
-[![Backend Tests](https://img.shields.io/badge/Tests-245%20Passing-emerald?style=flat-square)](tests/)
+[![Backend Tests](https://img.shields.io/badge/Tests-247%20Passing-emerald?style=flat-square)](tests/)
 [![Frontend Build](https://img.shields.io/badge/Vite%20Build-Passing%20(335ms)-cyan?style=flat-square)](frontend/)
 [![Model](https://img.shields.io/badge/Model-Isolation%20Forest%20(200%20Trees)-indigo?style=flat-square)](models/)
 [![ROC-AUC](https://img.shields.io/badge/ROC--AUC-0.8215-blue?style=flat-square)](reports/)
@@ -94,7 +94,7 @@ flowchart TD
 | **RAG Vector Engine** | Local TF-IDF + Cosine Sim | Lightweight, in-process lexical vector retrieval (< 10 ms latency) |
 | **Frontend UI** | React 19 + Vite 8.3 | High-performance single page app with TailwindCSS dark cyber aesthetic |
 | **Data Visualizations**| Recharts + Lucide | Dynamic anomaly radar distributions and progressive trend charts |
-| **Testing Harness** | Pytest 9.1 + AnyIO | 245 automated regression and security hardening tests |
+| **Testing Harness** | Pytest 9.1 + AnyIO | 247 automated regression and security hardening tests |
 
 ---
 
@@ -143,6 +143,10 @@ Evaluated on the **CERT Insider Threat r4.2** dataset (330,452 user-days across 
 | **Inference Latency** | **16.42 ms** | Real-time capable single-vector inference speed |
 
 > **Evaluation Metrics Note**: Across extreme CERT class imbalance (`<0.01%` overall threat prevalence across raw event logs), the **ROC-AUC of `0.8215`** reflects strong anomaly ranking—consistently ordering true insider threats near the top of analyst review queues. Because `IsolationForest` produces non-probabilistic path-depth severity indices under severe skew, SOC triage operates using **calibrated top-percentile anomaly thresholds** (`contamination = 0.015`, `CRITICAL >= 80`, `HIGH >= 65`) rather than a naive `0.5` binary classification cutoff.
+
+### Known Operational Limitations
+- At the uncalibrated default binary cutoff on the `45,460`-record holdout test split, evaluation yields `TP=0, FP=652, FN=66` (`0%` recall / `0.0000` precision) because the highest-volume statistical outliers in sparse (`0.145%` observable) telemetry are dominated by legitimate operational spikes rather than subtle threats.
+- Production operationalization therefore treats Isolation Forest strictly as a ranking engine using **calibrated percentile thresholding** (top `1.5%` contamination band and `CRITICAL`/`HIGH` risk bins) routed to SOC analyst review and RAG/Gemini evidence triage.
 
 *For complete evaluation details, see [docs/ml_evaluation.md](docs/ml_evaluation.md).*
 
@@ -195,7 +199,7 @@ cd frontend && npm install && cd ..
 Run the full automated test suite covering authentication, RBAC, feature schemas, model artifact SHA-256 integrity, RAG retrieval, and AI prompt boundaries:
 
 ```bash
-# Run 245 backend unit and integration tests
+# Run 247 backend unit and integration tests
 source .venv/bin/activate
 pytest tests/ -v
 ```

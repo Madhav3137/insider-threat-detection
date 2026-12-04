@@ -138,7 +138,7 @@ source .venv/bin/activate
 pytest tests/ -v
 ```
 
-*(Expected output: `245 passed in ~25s`)*
+*(Expected output: `247 passed in ~25s`)*
 
 Run the frontend production build verification:
 

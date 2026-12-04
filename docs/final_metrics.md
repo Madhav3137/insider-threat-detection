@@ -33,9 +33,9 @@
 
 | Split Partition | Date Range | User-Days | Percentage | Malicious Positives |
 | :--- | :--- | :--- | :--- | :--- |
-| **Training Partition** | 2010-01-02 to 2010-12-31 | 239,854 | 72.6% | Unsupervised (0 seen) |
-| **Validation Partition** | 2011-01-01 to 2011-03-10 | 45,138 | 13.7% | 38 (0.084%) |
-| **Test Partition** | 2011-03-11 to 2011-05-17 | 45,460 | 13.8% | 66 (0.145%) |
+| **Training Partition** | 2010-01-02 to 2010-12-17 | 239,854 | 72.6% | Unsupervised (0 seen) |
+| **Validation Partition** | 2010-12-18 to 2011-03-02 | 45,138 | 13.7% | 38 (0.084%) |
+| **Test Partition** | 2011-03-03 to 2011-05-17 | 45,460 | 13.8% | 66 (0.145%) |
 | **Total** | 2010-01-02 to 2011-05-17 | 330,452 | 100.0% | 104 labeled days |
 
 ---

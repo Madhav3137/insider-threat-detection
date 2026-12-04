@@ -45,18 +45,23 @@ def test_threat_schema_validation():
     assert alert.anomaly_flag is True
 
 
-def test_settings_debug_defaults_false(monkeypatch):
-    """Verify DEBUG defaults to False when not explicitly set."""
-    from app.core.config import Settings
+def test_settings_debug_defaults_false(monkeypatch, caplog):
+    """Verify DEBUG defaults to False and dev JWT fallback logs a warning."""
+    import logging
+    from app.core.config import Settings, DEFAULT_DEV_JWT_SECRET
 
     monkeypatch.delenv("DEBUG", raising=False)
+    monkeypatch.delenv("JWT_SECRET", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "development")
-    cfg = Settings()
+    with caplog.at_level(logging.WARNING, logger="insider_threat.config"):
+        cfg = Settings()
     assert cfg.DEBUG is False
+    assert cfg.JWT_SECRET == DEFAULT_DEV_JWT_SECRET
+    assert "Using default insecure development JWT secret. Do not use in production." in caplog.text
 
 
 def test_settings_production_requires_jwt_secret(monkeypatch):
-    """Verify production mode enforces an explicit non-default JWT_SECRET."""
+    """Verify production mode enforces an explicit non-default >=32-char JWT_SECRET."""
     from app.core.config import Settings
 
     monkeypatch.setenv("ENVIRONMENT", "production")
@@ -66,6 +71,10 @@ def test_settings_production_requires_jwt_secret(monkeypatch):
 
     monkeypatch.setenv("JWT_SECRET", "replace_with_a_secure_random_32_byte_secret_key")
     with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings()
+
+    monkeypatch.setenv("JWT_SECRET", "short_secret_under_32_chars")
+    with pytest.raises(ValueError, match="at least 32 characters"):
         Settings()
 
     monkeypatch.setenv("JWT_SECRET", "prod_verified_32_byte_secret_key_for_testing_only")

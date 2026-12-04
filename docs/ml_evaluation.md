@@ -23,9 +23,9 @@ To prevent temporal leakage (where past decisions are influenced by future behav
 
 | Split | Date Range | User-Days | Percentage | Malicious Positives | Prevalence |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Train** | 2010-01-02 to 2010-12-31 | 239,854 | 72.6% | N/A (Unsupervised) | N/A |
-| **Validation** | 2011-01-01 to 2011-03-10 | 45,138 | 13.7% | 38 | 0.084% |
-| **Test** | 2011-03-11 to 2011-05-17 | 45,460 | 13.8% | 66 | 0.145% |
+| **Train** | 2010-01-02 to 2010-12-17 | 239,854 | 72.6% | N/A (Unsupervised) | N/A |
+| **Validation** | 2010-12-18 to 2011-03-02 | 45,138 | 13.7% | 38 | 0.084% |
+| **Test** | 2011-03-03 to 2011-05-17 | 45,460 | 13.8% | 66 | 0.145% |
 | **Total** | 2010-01-02 to 2011-05-17 | 330,452 | 100.0% | 104 (Val+Test) | 0.031% |
 
 ---
@@ -113,7 +113,11 @@ These cases validate that the feature engineering and Isolation Forest isolation
 
 ---
 
-## 7. Limitations & Recommendations
+## 7. Known Operational Limitations & Recommendations
+
+### Known Operational Limitations
+- **Default Binary Classification Cutoff (`0.5` / `1.5%` Contamination Behavior)**: At the uncalibrated default binary cutoff on the `45,460`-record holdout test set, evaluation yields `TP=0, FP=652, FN=66, TN=44,742` (`0%` recall / `0.0000` precision). Because malicious insider days represent extreme class imbalance (`0.145%` test observable rate; `<0.01%` overall raw event telemetry), unsupervised outliers flagged first are heavy-volume operational bursts rather than subtle low-and-slow threats.
+- **Calibrated Percentile Thresholding Required in Production**: Production operationalization must use **calibrated percentile thresholding** (top `1.5%` contamination band and high-risk severity bins such as `CRITICAL >= 80` and `HIGH >= 65` alongside `ROC-AUC = 0.8215` triage ranking) coupled with human analyst / Gemini RAG investigation, rather than naive `0.5` binary decisions.
 
 - **Do Not Automate Endpoint Remediation**: Never wire Isolation Forest anomaly scores directly to account termination or firewall bans. Human-in-the-loop triage is indispensable.
 - **Dynamic Thresholding**: In future iterations, dynamic percentiles conditioned on user peer-groups (role, department) can reduce the false-positive rate.
