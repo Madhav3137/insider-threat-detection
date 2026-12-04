@@ -5,9 +5,6 @@ import {
   FolderKanban,
   User,
   Users,
-  Calendar,
-  AlertCircle,
-  ExternalLink,
 } from 'lucide-react';
 import SeverityBadge from '../common/SeverityBadge';
 import StatusBadge from '../common/StatusBadge';

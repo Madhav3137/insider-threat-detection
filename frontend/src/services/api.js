@@ -52,7 +52,10 @@ apiClient.interceptors.response.use(
       error.response?.data?.message ||
       error.message ||
       'An unexpected error occurred while communicating with the server.';
-    return Promise.reject(new Error(message));
+    const apiError = new Error(message);
+    apiError.status = error.response?.status;
+    apiError.response = error.response;
+    return Promise.reject(apiError);
   }
 );
 
@@ -78,7 +81,7 @@ export const authMe = async () => {
 export const authLogout = async () => {
   try {
     await apiClient.post('/auth/logout');
-  } catch (e) {
+  } catch {
     // Ignore error if already logged out or server unreachable
   } finally {
     localStorage.removeItem('sentinel_token');
@@ -252,8 +255,12 @@ export const getUserTimeline = async (userId, params = {}) => {
   return res.data;
 };
 
-export const getUserRiskTrend = async (userId, days = 30) => {
-  const res = await apiClient.get(`/users/${userId}/risk-trend`, { params: { days } });
+export const getUserRiskTrend = async (userId, windowOrDays = '30d') => {
+  const windowParam =
+    typeof windowOrDays === 'number' ? `${windowOrDays}d` : (windowOrDays || 'all');
+  const res = await apiClient.get(`/users/${userId}/risk-trend`, {
+    params: { window: windowParam },
+  });
   return res.data;
 };
 

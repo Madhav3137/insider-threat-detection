@@ -8,7 +8,6 @@ import {
   Plus,
   X,
   AlertTriangle,
-  Check,
 } from 'lucide-react';
 import SeverityBadge from '../common/SeverityBadge';
 import StatusBadge from '../common/StatusBadge';

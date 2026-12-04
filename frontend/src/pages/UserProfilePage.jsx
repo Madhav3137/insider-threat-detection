@@ -2,17 +2,14 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  Calendar,
   Activity,
   ShieldAlert,
   AlertTriangle,
   TrendingUp,
   Clock,
-  User,
   Sliders,
   RefreshCw,
   ExternalLink,
-  CheckCircle2,
   Info,
   Radio,
   FileSpreadsheet,
@@ -37,6 +34,7 @@ import {
   getUserFeatureDeviations,
   getCases,
 } from '../services/api';
+import { websocketService } from '../services/websocket';
 import SeverityBadge from '../components/common/SeverityBadge';
 import StatusBadge from '../components/common/StatusBadge';
 import AnomalyScoreGauge from '../components/common/AnomalyScoreGauge';
@@ -133,44 +131,40 @@ export default function UserProfilePage() {
   }, [userId, trendDays]);
 
   useEffect(() => {
-    setLoading(true);
-    fetchUserData();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setLoading(true);
+        fetchUserData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchUserData]);
 
-  // WebSocket Live Alert updates listener
+  // WebSocket Live Alert updates listener (authenticated via shared websocketService)
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
-    const wsUrl = `${protocol}//${host}/api/v1/ws/alerts`;
-
-    let socket;
-    try {
-      socket = new WebSocket(wsUrl);
-
-      socket.onmessage = (event) => {
-        try {
-          const message = JSON.parse(event.data);
-          if (
-            (message.type === 'NEW_ALERT' || message.type === 'ALERT_UPDATE') &&
-            message.data &&
-            message.data.user_id === userId
-          ) {
-            setLiveBanner(`New live security telemetry received for user ${userId}. Refreshing metrics...`);
-            fetchUserData();
-            setTimeout(() => setLiveBanner(null), 6000);
-          }
-        } catch {
-          // ignore unparsable messages
-        }
-      };
-    } catch {
-      // ws error handled gracefully
+    const token = localStorage.getItem('sentinel_token');
+    if (token) {
+      websocketService.connect(token);
     }
 
-    return () => {
-      if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.close();
+    const unsub = websocketService.subscribe((message) => {
+      if (!message) return;
+      const targetUserId = message.alert?.user_id || message.data?.user_id;
+      if (
+        (message.type === 'NEW_ALERT' || message.type === 'ALERT_UPDATE') &&
+        targetUserId === userId
+      ) {
+        setLiveBanner(`New live security telemetry received for user ${userId}. Refreshing metrics...`);
+        fetchUserData();
+        setTimeout(() => setLiveBanner(null), 6000);
       }
+    });
+
+    return () => {
+      unsub();
     };
   }, [userId, fetchUserData]);
 
@@ -348,7 +342,14 @@ export default function UserProfilePage() {
                   />
                 </div>
                 <p className="text-[11px] font-mono text-slate-500 mt-2">
-                  Highest threat tier observed ({summary?.highest_severity || 'LOW'}).
+                  Highest threat tier observed (
+                  {summary?.highest_severity ||
+                    (summary?.critical_alerts > 0
+                      ? 'CRITICAL'
+                      : summary?.high_alerts > 0
+                      ? 'HIGH'
+                      : 'LOW')}
+                  ).
                 </p>
               </div>
 
@@ -422,6 +423,15 @@ export default function UserProfilePage() {
                   {feat}
                 </span>
               ))
+            ) : summary?.top_behavioral_indicators && summary.top_behavioral_indicators.length > 0 ? (
+              summary.top_behavioral_indicators.map((ind, idx) => (
+                <span
+                  key={ind.indicator || idx}
+                  className="px-2.5 py-1 rounded bg-slate-800/90 text-cyan-300 border border-slate-700 text-[11px] font-mono"
+                >
+                  {ind.indicator} {ind.deviation ? `(${ind.deviation})` : ''}
+                </span>
+              ))
             ) : (
               <span className="text-slate-500">No anomalous feature spikes detected.</span>
             )}
@@ -491,13 +501,19 @@ export default function UserProfilePage() {
                         <div className="bg-slate-900 border border-slate-700 p-2.5 rounded-lg shadow-xl text-xs font-mono">
                           <p className="text-slate-400 font-semibold mb-1">Date: {label}</p>
                           <p className="text-cyan-400 font-bold">
-                            Anomaly Score: <span className="text-slate-100">{d.anomaly_score.toFixed(2)}</span>
+                            Anomaly Score:{' '}
+                            <span className="text-slate-100">
+                              {d.anomaly_score != null ? Number(d.anomaly_score).toFixed(2) : 'No alert'}
+                            </span>
                           </p>
                           <p className="text-amber-400">
-                            Severity: <span className="text-slate-100">{d.severity}</span>
+                            Risk Index:{' '}
+                            <span className="text-slate-100">
+                              {d.risk_score != null ? Number(d.risk_score).toFixed(1) : '0.0'}
+                            </span>
                           </p>
                           <p className="text-slate-400">
-                            Daily Alerts: <span className="text-slate-100">{d.alert_count}</span>
+                            Daily Alerts: <span className="text-slate-100">{d.alert_count ?? 0}</span>
                           </p>
                         </div>
                       );
@@ -508,6 +524,7 @@ export default function UserProfilePage() {
                 <Area
                   type="monotone"
                   dataKey="anomaly_score"
+                  connectNulls
                   stroke="#06b6d4"
                   strokeWidth={2}
                   fillOpacity={1}
@@ -579,8 +596,12 @@ export default function UserProfilePage() {
                   <span className="text-slate-400">{item.baseline_mean.toFixed(2)} ± {item.baseline_std.toFixed(2)}</span>
                 </div>
 
-                <p className="mt-2 text-[11px] font-mono text-slate-500 line-clamp-1" title={item.interpretation}>
-                  {item.interpretation}
+                <p
+                  className="mt-2 text-[11px] font-mono text-slate-500 line-clamp-1"
+                  title={item.interpretation || `${item.direction || 'NORMAL'} (${item.signal || 'LOW'})`}
+                >
+                  {item.interpretation ||
+                    `${(item.direction || 'NORMAL').replace(/_/g, ' ')} • ${item.signal || 'LOW'} SIGNAL`}
                 </p>
               </div>
             );
@@ -698,7 +719,7 @@ export default function UserProfilePage() {
                 </div>
                 <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
                   <SeverityBadge severity={c.severity} />
-                  <span>{c.alerts_count || c.alert_ids?.length || 0} Alerts</span>
+                  <span>{c.alerts_count ?? c.related_alert_ids?.length ?? c.alert_ids?.length ?? 0} Alerts</span>
                 </div>
               </Link>
             ))}
@@ -784,46 +805,53 @@ export default function UserProfilePage() {
           </div>
 
           <div className="relative pl-6 space-y-4 max-h-96 overflow-y-auto pr-2 border-l border-slate-800">
-            {timeline.map((item, idx) => (
-              <div key={idx} className="relative group">
-                {/* Node dot */}
-                <div
-                  className={`absolute -left-[31px] top-1.5 w-3 h-3 rounded-full border-2 border-slate-900 ${
-                    item.event_type === 'ALERT'
-                      ? 'bg-rose-500 ring-2 ring-rose-500/20'
-                      : item.event_type === 'STATUS_CHANGE'
-                      ? 'bg-purple-500 ring-2 ring-purple-500/20'
-                      : 'bg-cyan-500 ring-2 ring-cyan-500/20'
-                  }`}
-                />
+            {timeline.map((item, idx) => {
+              const eventAlertId = item.alert_id || item.details?.alert_id;
+              const eventTime = item.timestamp || item.date;
+              const eventText = item.description || item.summary;
+              const isAlertEvent = item.event_type === 'ALERT' || item.event_type === 'ANOMALY_ALERT';
 
-                <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-slate-700 transition-colors">
-                  <div className="flex items-center justify-between text-xs font-mono">
-                    <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                      <span>{item.date}</span>
-                      <span className="text-[10px] text-slate-500">[{item.event_type}]</span>
-                    </span>
-                    {item.severity && <SeverityBadge severity={item.severity} />}
-                  </div>
+              return (
+                <div key={item.event_id || idx} className="relative group">
+                  {/* Node dot */}
+                  <div
+                    className={`absolute -left-[31px] top-1.5 w-3 h-3 rounded-full border-2 border-slate-900 ${
+                      isAlertEvent
+                        ? 'bg-rose-500 ring-2 ring-rose-500/20'
+                        : item.event_type === 'STATUS_CHANGE'
+                        ? 'bg-purple-500 ring-2 ring-purple-500/20'
+                        : 'bg-cyan-500 ring-2 ring-cyan-500/20'
+                    }`}
+                  />
 
-                  <p className="text-xs font-mono text-slate-300 mt-1.5">
-                    {item.summary}
-                  </p>
-
-                  {item.alert_id && (
-                    <div className="mt-2 text-right">
-                      <Link
-                        to={`/alerts/${item.alert_id}`}
-                        className="text-[11px] font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1"
-                      >
-                        <span>View Alert Dossier</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </Link>
+                  <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 hover:border-slate-700 transition-colors">
+                    <div className="flex items-center justify-between text-xs font-mono">
+                      <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                        <span>{eventTime}</span>
+                        <span className="text-[10px] text-slate-500">[{item.event_type}]</span>
+                      </span>
+                      {item.severity && <SeverityBadge severity={item.severity} />}
                     </div>
-                  )}
+
+                    <p className="text-xs font-mono text-slate-300 mt-1.5">
+                      {eventText}
+                    </p>
+
+                    {eventAlertId && (
+                      <div className="mt-2 text-right">
+                        <Link
+                          to={`/alerts/${eventAlertId}`}
+                          className="text-[11px] font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1"
+                        >
+                          <span>View Alert Dossier</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
 
             {timeline.length === 0 && (
               <div className="py-6 text-center text-slate-500 font-mono text-xs">

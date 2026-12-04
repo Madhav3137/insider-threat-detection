@@ -1,0 +1,19 @@
+project-includes = [
+    "backend",
+    "tests",
+]
+project-excludes = [
+    "**/.*",
+    "**/.venv",
+    "**/.venv.nosync",
+    "**/venv",
+    "**/node_modules",
+    "**/__pycache__",
+    "datasets/**",
+    "frontend/**",
+]
+search-path = ["backend"]
+site-package-path = [".venv/lib/python3.13/site-packages"]
+python-version = "3.13.7"
+python-platform = "darwin"
+infer-with-first-use = false

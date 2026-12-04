@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, ChevronDown, ChevronUp, ExternalLink, ShieldAlert, Sparkles, Check } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronUp } from 'lucide-react';
 import { getRAGDocument } from '../../services/api';
 
 const CATEGORY_COLORS = {
@@ -46,7 +46,7 @@ export default function KnowledgeSourceCard({
         } else {
           setFetchedContent('No additional textual content available in knowledge repository.');
         }
-      } catch (err) {
+      } catch {
         setFetchError('Could not retrieve full document text from knowledge store.');
       } finally {
         setLoadingContent(false);

@@ -263,6 +263,28 @@ class UserAnalyticsService:
                     sample_alerts = await user_alerts_cursor.to_list(20)
                     risk_score, r_level, _ = self.calculate_risk_score(sample_alerts)
 
+                    if doc["critical_alerts"] > 0:
+                        highest_sev = "CRITICAL"
+                    elif doc["high_alerts"] > 0:
+                        highest_sev = "HIGH"
+                    elif any((a.get("severity") or "").upper() == "MEDIUM" for a in sample_alerts):
+                        highest_sev = "MEDIUM"
+                    else:
+                        highest_sev = "LOW"
+
+                    top_feats: List[str] = []
+                    for a in sample_alerts:
+                        for dev in (a.get("behavioral_deviations") or []):
+                            fname = dev.get("feature")
+                            if fname and fname not in top_feats:
+                                top_feats.append(fname)
+                            if len(top_feats) >= 3:
+                                break
+                        if len(top_feats) >= 3:
+                            break
+
+                    peak_score = round(float(doc.get("max_score") or 0.0), 2)
+
                     user_metrics[uid] = {
                         "user_id": uid,
                         "risk_score": risk_score,
@@ -273,7 +295,12 @@ class UserAnalyticsService:
                         "anomaly_count": doc["anomaly_count"],
                         "latest_anomaly_date": doc["latest_date"],
                         "last_activity_date": doc["latest_date"],
+                        "last_active_date": doc["latest_date"],
                         "is_simulated": is_sim,
+                        "source": "SIMULATED" if is_sim else "CERT",
+                        "peak_anomaly_score": peak_score,
+                        "highest_severity": highest_sev,
+                        "top_features": top_feats,
                     }
             except Exception as e:
                 logger.warning("Failed querying alert aggregates: %s", e)
@@ -293,7 +320,12 @@ class UserAnalyticsService:
                         "anomaly_count": 0,
                         "latest_anomaly_date": None,
                         "last_activity_date": None,
+                        "last_active_date": None,
                         "is_simulated": False,
+                        "source": "CERT",
+                        "peak_anomaly_score": 0.0,
+                        "highest_severity": "LOW",
+                        "top_features": [],
                     }
 
         all_items = list(user_metrics.values())
@@ -318,9 +350,11 @@ class UserAnalyticsService:
         reverse_order = (sort_order.lower() == "desc")
         if sort_by == "risk_score":
             all_items.sort(key=lambda x: (x["risk_score"], x["total_alerts"]), reverse=reverse_order)
+        elif sort_by == "peak_anomaly_score":
+            all_items.sort(key=lambda x: (x.get("peak_anomaly_score", 0.0), x["risk_score"]), reverse=reverse_order)
         elif sort_by == "anomaly_count":
             all_items.sort(key=lambda x: x["anomaly_count"], reverse=reverse_order)
-        elif sort_by == "latest_anomaly":
+        elif sort_by in ("latest_anomaly", "last_active_date", "last_activity_date"):
             all_items.sort(key=lambda x: x["latest_anomaly_date"] or "", reverse=reverse_order)
         elif sort_by == "total_alerts":
             all_items.sort(key=lambda x: x["total_alerts"], reverse=reverse_order)
@@ -625,9 +659,10 @@ class UserAnalyticsService:
 
             # Calculate daily point risk representation
             if alert_for_day:
-                r_score = float(alert_for_day.get("anomaly_score", 0.0))
+                r_score = float(alert_for_day.get("anomaly_score") or 0.0)
             else:
-                r_score = 10.0 if row.get("after_hours_login_count", 0) > 0 else 0.0
+                after_hrs_val = float(row.get("after_hours_login_count") or 0.0)
+                r_score = 10.0 if after_hrs_val > 0 else 0.0
 
             trend_points.append({
                 "date": d_str,
@@ -685,26 +720,28 @@ class UserAnalyticsService:
             # Look for notable days (USB connects or large file copying)
             for _, row in user_df.tail(30).iterrows():
                 d = str(row["date"])
-                if row.get("usb_connect_count", 0) > 0:
+                usb_count = int(float(row.get("usb_connect_count") or 0))
+                if usb_count > 0:
                     events.append({
                         "event_id": f"EVT-USB-{d}",
                         "timestamp": f"{d} 14:30:00",
                         "event_type": "USB_ACTIVITY",
-                        "severity": "MEDIUM" if row.get("usb_connect_count", 0) > 5 else "LOW",
+                        "severity": "MEDIUM" if usb_count > 5 else "LOW",
                         "anomaly_score": None,
-                        "description": f"Removable storage connected ({int(row.get('usb_connect_count', 0))} connection events)",
+                        "description": f"Removable storage connected ({usb_count} connection events)",
                         "source": "CERT_INGESTION",
                         "is_simulated": False,
                     })
 
-                if row.get("after_hours_login_count", 0) > 0:
+                after_hrs_count = int(float(row.get("after_hours_login_count") or 0))
+                if after_hrs_count > 0:
                     events.append({
                         "event_id": f"EVT-AFTERHOURS-{d}",
                         "timestamp": f"{d} 22:15:00",
                         "event_type": "AFTER_HOURS_ACCESS",
                         "severity": "MEDIUM",
                         "anomaly_score": None,
-                        "description": f"After-hours system access ({int(row.get('after_hours_login_count', 0))} nocturnal sessions)",
+                        "description": f"After-hours system access ({after_hrs_count} nocturnal sessions)",
                         "source": "CERT_INGESTION",
                         "is_simulated": False,
                     })

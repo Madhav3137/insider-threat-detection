@@ -33,7 +33,13 @@ export default function ModelPage() {
   };
 
   useEffect(() => {
-    fetchModelInfo();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchModelInfo();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (loading) {

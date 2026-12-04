@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { X, Plus, AlertTriangle, Shield, Check } from 'lucide-react';
+import { X, Plus, AlertTriangle, Check } from 'lucide-react';
 import { createCase } from '../../services/api';
 
 export default function CaseCreateModal({ isOpen, onClose, onSuccess }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [severity, setSeverity] = useState('HIGH');
-  const [priority, setPriority] = useState('P2');
+  const [priority, setPriority] = useState('MEDIUM');
   const [affectedUsers, setAffectedUsers] = useState('');
   const [tags, setTags] = useState('');
   const [loading, setLoading] = useState(false);
@@ -159,10 +159,10 @@ export default function CaseCreateModal({ isOpen, onClose, onSuccess }) {
                 onChange={(e) => setPriority(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
               >
-                <option value="P1">P1 (Urgent / Immediate Action)</option>
-                <option value="P2">P2 (High Priority)</option>
-                <option value="P3">P3 (Medium Priority)</option>
-                <option value="P4">P4 (Low / Informational)</option>
+                <option value="CRITICAL">CRITICAL (Urgent / P1)</option>
+                <option value="HIGH">HIGH (P2)</option>
+                <option value="MEDIUM">MEDIUM (P3)</option>
+                <option value="LOW">LOW (P4)</option>
               </select>
             </div>
           </div>

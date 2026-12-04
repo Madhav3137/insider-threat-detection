@@ -5,16 +5,12 @@ import {
   FileText,
   Play,
   CheckCircle2,
-  AlertTriangle,
-  Clock,
   Database,
   ShieldAlert,
   ArrowRight,
   RefreshCw,
   Cpu,
   Layers,
-  Users,
-  Search,
 } from 'lucide-react';
 import {
   uploadIngestionFile,
@@ -58,7 +54,13 @@ export default function IngestionPage() {
   };
 
   useEffect(() => {
-    loadJobs();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) loadJobs();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleDragOver = (e) => {
@@ -374,25 +376,25 @@ export default function IngestionPage() {
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[10px] text-slate-400 font-mono uppercase">Observations Analyzed</div>
               <div className="text-lg font-bold text-slate-100 font-mono mt-0.5">
-                {activeDetectionResult.observations_processed}
+                {activeDetectionResult.job?.observations_processed ?? activeDetectionResult.observations_processed ?? 0}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[10px] text-slate-400 font-mono uppercase">Unique Users</div>
               <div className="text-lg font-bold text-slate-100 font-mono mt-0.5">
-                {activeDetectionResult.users_processed}
+                {activeDetectionResult.job?.users_processed ?? activeDetectionResult.users_processed ?? 0}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[10px] text-slate-400 font-mono uppercase">Anomalies Detected</div>
               <div className="text-lg font-bold text-amber-400 font-mono mt-0.5">
-                {activeDetectionResult.anomalies_detected}
+                {activeDetectionResult.job?.anomalies_detected ?? activeDetectionResult.anomalies_detected ?? 0}
               </div>
             </div>
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
               <div className="text-[10px] text-slate-400 font-mono uppercase">Alerts Persisted</div>
               <div className="text-lg font-bold text-cyan-400 font-mono mt-0.5">
-                {activeDetectionResult.alerts_created}
+                {activeDetectionResult.alerts_created ?? 0}
               </div>
             </div>
           </div>

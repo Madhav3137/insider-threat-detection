@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Sparkles,
   RefreshCw,
@@ -18,7 +18,7 @@ import EvidenceGaps from './EvidenceGaps';
 import InvestigationMetadata from './InvestigationMetadata';
 
 export default function CaseInvestigationPanel({
-  caseId,
+  caseId: _caseId,
   investigationData,
   loading = false,
   generating = false,

@@ -6,9 +6,7 @@ import {
   ShieldCheck,
   UserCog,
   Users as UsersIcon,
-  ShieldAlert,
   CheckCircle2,
-  AlertCircle,
   RefreshCw,
   Filter,
   SlidersHorizontal,
@@ -21,7 +19,7 @@ import {
   updateUserRole,
   updateUserStatus,
 } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import SeverityBadge from '../components/common/SeverityBadge';
 import AnomalyScoreGauge from '../components/common/AnomalyScoreGauge';
 import ErrorAlert from '../components/common/ErrorAlert';
@@ -112,7 +110,7 @@ export default function UsersPage() {
     }
   }, [page, pageSize, searchTerm, riskFilter, sourceFilter, sortBy, sortOrder]);
 
-  const fetchSystemUsers = async () => {
+  const fetchSystemUsers = useCallback(async () => {
     if (!isAdmin) return;
     try {
       setSystemLoading(true);
@@ -124,17 +122,28 @@ export default function UsersPage() {
     } finally {
       setSystemLoading(false);
     }
-  };
+  }, [isAdmin]);
 
   useEffect(() => {
-    fetchAnalytics();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchAnalytics();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchAnalytics]);
 
   useEffect(() => {
-    if (isAdmin) {
-      fetchSystemUsers();
-    }
-  }, [isAdmin]);
+    if (!isAdmin) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchSystemUsers();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, fetchSystemUsers]);
 
   const handleRoleChange = async (targetUserId, newRole) => {
     try {
@@ -345,7 +354,7 @@ export default function UsersPage() {
                           </div>
                         </td>
                         <td className="py-3 px-4">
-                          <SourceBadge source={u.source} />
+                          <SourceBadge source={u.source || (u.is_simulated ? 'SIMULATED' : 'CERT')} />
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
@@ -356,10 +365,15 @@ export default function UsersPage() {
                           </div>
                         </td>
                         <td className="py-3 px-4">
-                          <AnomalyScoreGauge score={u.peak_anomaly_score} size="sm" />
+                          <AnomalyScoreGauge score={u.peak_anomaly_score ?? 0} size="sm" />
                         </td>
                         <td className="py-3 px-4">
-                          <SeverityBadge severity={u.highest_severity} />
+                          <SeverityBadge
+                            severity={
+                              u.highest_severity ||
+                              (u.critical_alerts > 0 ? 'CRITICAL' : u.high_alerts > 0 ? 'HIGH' : 'LOW')
+                            }
+                          />
                         </td>
                         <td className="py-3 px-4">
                           <span className="px-2 py-0.5 rounded bg-slate-800 font-bold text-slate-200">
@@ -382,7 +396,9 @@ export default function UsersPage() {
                             )}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-400">{u.last_active_date || 'N/A'}</td>
+                        <td className="py-3 px-4 text-slate-400">
+                          {u.last_active_date || u.last_activity_date || 'N/A'}
+                        </td>
                         <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                           <Link
                             to={`/users/${u.user_id}`}

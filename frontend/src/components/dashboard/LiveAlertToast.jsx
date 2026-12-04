@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ShieldAlert, X, ArrowRight, Activity } from 'lucide-react';
+import { ShieldAlert, X, ArrowRight } from 'lucide-react';
 
 const SEVERITY_STYLES = {
   CRITICAL: 'bg-red-950/90 border-red-500/80 text-red-300 shadow-red-950/50',

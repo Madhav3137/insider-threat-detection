@@ -83,10 +83,10 @@ export default function CaseFilters({
             className="w-full bg-slate-950/80 border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500 transition-colors"
           >
             <option value="">Priority: ALL</option>
-            <option value="P1">Priority: P1 (Critical)</option>
-            <option value="P2">Priority: P2 (High)</option>
-            <option value="P3">Priority: P3 (Medium)</option>
-            <option value="P4">Priority: P4 (Low)</option>
+            <option value="CRITICAL">Priority: CRITICAL</option>
+            <option value="HIGH">Priority: HIGH</option>
+            <option value="MEDIUM">Priority: MEDIUM</option>
+            <option value="LOW">Priority: LOW</option>
           </select>
         </div>
 

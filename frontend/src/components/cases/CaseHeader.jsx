@@ -2,12 +2,9 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  FolderKanban,
   User,
   Calendar,
   Clock,
-  Tag,
-  UserCheck,
 } from 'lucide-react';
 import SeverityBadge from '../common/SeverityBadge';
 import StatusBadge from '../common/StatusBadge';

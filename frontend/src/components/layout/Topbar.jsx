@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Menu, Activity, Database, Sparkles, Clock, RefreshCw, LogOut, User as UserIcon, Shield } from 'lucide-react';
+import { Menu, Activity, Database, Sparkles, Clock, RefreshCw, LogOut } from 'lucide-react';
 import { getHealth } from '../../services/api';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 
 export default function Topbar({ onMenuClick }) {
   const [health, setHealth] = useState(null);
@@ -27,9 +27,15 @@ export default function Topbar({ onMenuClick }) {
   };
 
   useEffect(() => {
-    fetchHealth();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchHealth();
+    });
     const interval = setInterval(fetchHealth, 30000); // 30s poll
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {

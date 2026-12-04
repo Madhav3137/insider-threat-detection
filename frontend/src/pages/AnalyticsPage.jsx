@@ -25,7 +25,13 @@ export default function AnalyticsPage() {
   };
 
   useEffect(() => {
-    fetchStats();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchStats();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (loading) {

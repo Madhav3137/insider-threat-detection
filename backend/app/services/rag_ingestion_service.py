@@ -262,8 +262,9 @@ class RAGIngestionService:
         }
 
         # If force_reindex and previous existed, delete old first
-        if existing and force_reindex:
-            await rag_repository.delete_document(existing.get("document_id"))
+        existing_doc_id = existing.get("document_id") if existing else None
+        if existing and force_reindex and existing_doc_id:
+            await rag_repository.delete_document(str(existing_doc_id))
 
         await rag_repository.save_document(doc_record)
         await rag_repository.save_chunks(db_chunks)

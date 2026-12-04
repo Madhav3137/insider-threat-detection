@@ -16,14 +16,17 @@ service_account.json
 # --- Python Virtual Environments & Packages ---
 venv/
 .venv/
+.venv.nosync/
 env/
 ENV/
 env.bak/
 venv.bak/
 venv
 .venv
+.venv.nosync
 **/venv
 **/.venv
+**/.venv.nosync
 
 # --- Logs ---
 *.log
@@ -33,7 +36,10 @@ frontend.log
 
 # --- Node / Frontend Dependencies & Builds ---
 node_modules/
+node_modules.nosync/
+**/node_modules.nosync/
 frontend/node_modules/
+frontend/node_modules.nosync/
 frontend/dist/
 frontend/.vite/
 npm-debug.log*

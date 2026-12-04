@@ -10,8 +10,9 @@ Protected by Role-Based Access Control (RBAC):
 """
 
 import email
+from email.message import Message
 import logging
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, status, Depends, Request
 
 from app.models.schemas import (
@@ -43,19 +44,28 @@ def parse_upload_payload(body: bytes, content_type: str, query_filename: Optiona
         file_type: Optional[str] = None
 
         if msg.is_multipart():
-            for part in msg.get_payload():
-                cd = part.get("Content-Disposition", "")
-                fn = part.get_filename()
-                if fn:
-                    filename = fn
-                    payload = part.get_payload(decode=True)
-                    file_bytes = payload if isinstance(payload, bytes) else (payload.encode("utf-8") if payload else b"")
-                elif 'name="file_type"' in cd or "name='file_type'" in cd:
-                    raw_val = part.get_payload(decode=True)
-                    if isinstance(raw_val, bytes):
-                        file_type = raw_val.decode("utf-8", errors="ignore").strip()
-                    elif isinstance(raw_val, str):
-                        file_type = raw_val.strip()
+            parts = msg.get_payload()
+            if isinstance(parts, list):
+                for part in parts:
+                    if not isinstance(part, Message):
+                        continue
+                    cd = str(part.get("Content-Disposition", ""))
+                    fn = part.get_filename()
+                    if fn:
+                        filename = fn
+                        payload: Any = part.get_payload(decode=True)
+                        if isinstance(payload, bytes):
+                            file_bytes = payload
+                        elif isinstance(payload, str):
+                            file_bytes = payload.encode("utf-8")
+                        else:
+                            file_bytes = b""
+                    elif 'name="file_type"' in cd or "name='file_type'" in cd:
+                        raw_val: Any = part.get_payload(decode=True)
+                        if isinstance(raw_val, bytes):
+                            file_type = raw_val.decode("utf-8", errors="ignore").strip()
+                        elif isinstance(raw_val, str):
+                            file_type = raw_val.strip()
 
         if not filename or file_bytes is None:
             raise ValueError("No file found in multipart upload payload.")

@@ -373,7 +373,12 @@ class UserAnalyticsItem(BaseModel):
     anomaly_count: int = 0
     latest_anomaly_date: Optional[str] = None
     last_activity_date: Optional[str] = None
+    last_active_date: Optional[str] = None
     is_simulated: bool = False
+    source: str = "CERT"
+    peak_anomaly_score: float = 0.0
+    highest_severity: str = "LOW"
+    top_features: List[str] = Field(default_factory=list)
 
 
 class UserAnalyticsListResponse(BaseModel):
@@ -530,9 +535,9 @@ class CaseCreateRequest(BaseModel):
 
 
 class CaseFromAlertRequest(BaseModel):
-    title: Optional[str] = Field(None, max_length=200, description="Optional custom title")
-    description: Optional[str] = Field(None, max_length=5000, description="Optional custom description")
-    priority: Optional[str] = Field("MEDIUM", description="LOW | MEDIUM | HIGH | CRITICAL")
+    title: Optional[str] = Field(default=None, max_length=200, description="Optional custom title")
+    description: Optional[str] = Field(default=None, max_length=5000, description="Optional custom description")
+    priority: Optional[str] = Field(default="MEDIUM", description="LOW | MEDIUM | HIGH | CRITICAL")
     tags: List[str] = Field(default_factory=list, description="Categorization tags")
 
 

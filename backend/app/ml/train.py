@@ -11,7 +11,7 @@ import time
 import logging
 from pathlib import Path
 from typing import Dict, Any, List, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 
 import joblib
 import pandas as pd
@@ -185,7 +185,7 @@ def train_primary_model(
         "model_version": "1.0.0",
         "model_class": "sklearn.ensemble.IsolationForest",
         "dataset_name": "CERT Insider Threat Dataset Release 4.2",
-        "training_timestamp_utc": datetime.utcnow().isoformat(),
+        "training_timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "training_duration_seconds": round(time.time() - t0, 2),
         "split_information": split_info,
         "feature_count": len(PRIMARY_FEATURES),

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Search,
   RefreshCw,
@@ -22,12 +22,17 @@ export default function AlertsPage() {
   const [status, setStatus] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [appliedFilters, setAppliedFilters] = useState({
+    userId: '',
+    startDate: '',
+    endDate: '',
+  });
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
 
-  const fetchAlerts = async () => {
+  const fetchAlerts = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -36,11 +41,11 @@ export default function AlertsPage() {
         page,
         limit,
       };
-      if (userIdSearch.trim()) params.user_id = userIdSearch.trim();
+      if (appliedFilters.userId) params.user_id = appliedFilters.userId;
       if (severity) params.severity = severity;
       if (status) params.status = status;
-      if (startDate) params.start_date = startDate;
-      if (endDate) params.end_date = endDate;
+      if (appliedFilters.startDate) params.start_date = appliedFilters.startDate;
+      if (appliedFilters.endDate) params.end_date = appliedFilters.endDate;
 
       const data = await getAlerts(params);
       setAlerts(data.items || []);
@@ -51,16 +56,26 @@ export default function AlertsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, limit, severity, status, appliedFilters]);
 
   useEffect(() => {
-    fetchAlerts();
-  }, [page, limit, severity, status]);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchAlerts();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAlerts]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setPage(1);
-    fetchAlerts();
+    setAppliedFilters({
+      userId: userIdSearch.trim(),
+      startDate,
+      endDate,
+    });
   };
 
   const handleResetFilters = () => {
@@ -69,6 +84,7 @@ export default function AlertsPage() {
     setStatus('');
     setStartDate('');
     setEndDate('');
+    setAppliedFilters({ userId: '', startDate: '', endDate: '' });
     setPage(1);
   };
 

@@ -75,7 +75,7 @@ class DetectionService:
             raise RuntimeError("Detection model is not ready or loaded.")
 
         # Ensure all required features are present (defaulting missing ones to 0.0)
-        row_dict = {"user_id": user_id, "date": date}
+        row_dict: Dict[str, Any] = {"user_id": user_id, "date": date}
         for col in self.predictor.feature_names:
             row_dict[col] = float(features.get(col, 0.0))
 
@@ -118,15 +118,20 @@ class DetectionService:
             }
 
         meta = self.predictor.metadata
+        split_info = meta.get("split_information", {})
+        score_cal = dict(meta.get("score_calibration", {}))
+        if "train_samples" in split_info and "train_sample_count" not in score_cal:
+            score_cal["train_sample_count"] = split_info["train_samples"]
+
         return {
             "status": "active",
             "model_version": meta.get("model_name", "v1.0-primary-20feat"),
-            "model_type": meta.get("model_type", "IsolationForest"),
+            "model_type": meta.get("model_type") or meta.get("model_class", "IsolationForest"),
             "n_features": len(self.predictor.feature_names),
             "feature_names": self.predictor.feature_names,
-            "parameters": meta.get("hyperparameters", {}),
-            "training_date_range": meta.get("training_date_range", {}),
-            "score_calibration": meta.get("score_calibration", {}),
+            "parameters": meta.get("model_parameters") or meta.get("hyperparameters", {}),
+            "training_date_range": split_info.get("train_date_range") or meta.get("training_date_range", {}),
+            "score_calibration": score_cal,
             "artifacts": {
                 "model_path": str(settings.ISOLATION_FOREST_MODEL_PATH),
                 "metadata_path": str(settings.MODEL_METADATA_PATH),

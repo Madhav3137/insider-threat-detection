@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cpu, ChevronDown, ChevronUp, Database, Activity, CheckCircle, XCircle } from 'lucide-react';
+import { Cpu, ChevronDown, ChevronUp, CheckCircle, XCircle } from 'lucide-react';
 
 export default function InvestigationMetadata({ ragMetadata, geminiModel, generatedAt, evidenceHash, status, isFallback }) {
   const [isOpen, setIsOpen] = useState(false);

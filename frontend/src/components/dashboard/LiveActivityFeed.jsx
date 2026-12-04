@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Radio, ShieldAlert, Cpu, ExternalLink } from 'lucide-react';
+import { Radio, ExternalLink } from 'lucide-react';
 
 const SEVERITY_BADGES = {
   CRITICAL: 'bg-red-500/20 text-red-400 border-red-500/40',

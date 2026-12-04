@@ -1,14 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ShieldAlert,
   AlertOctagon,
   Clock,
-  CheckCircle,
   XCircle,
   RefreshCw,
   ArrowRight,
-  Radio,
   FolderKanban,
 } from 'lucide-react';
 import { getAlertStats, getAlerts, getCaseStats } from '../services/api';
@@ -53,7 +51,13 @@ export default function DashboardPage() {
 
   // 1. Initial REST data load
   useEffect(() => {
-    loadDashboardData();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) loadDashboardData();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 2. Real-Time WebSocket integration

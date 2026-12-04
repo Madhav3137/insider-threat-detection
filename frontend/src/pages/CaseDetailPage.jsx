@@ -1,16 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import {
-  FolderKanban,
   ArrowLeft,
   Users,
   Tag,
-  Shield,
-  Clock,
   CheckCircle2,
   Archive,
   RotateCcw,
-  AlertTriangle,
   Radio,
   FileText,
   User,
@@ -23,7 +19,7 @@ import {
   generateCaseInvestigation,
 } from '../services/api';
 import { websocketService } from '../services/websocket';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import CaseHeader from '../components/cases/CaseHeader';
 import CaseStatusActions from '../components/cases/CaseStatusActions';
 import CaseNotes from '../components/cases/CaseNotes';
@@ -38,7 +34,6 @@ import { LoadingSpinner } from '../components/common/LoadingSkeleton';
 
 export default function CaseDetailPage() {
   const { caseId } = useParams();
-  const navigate = useNavigate();
   const { isAnalyst } = useAuth();
 
   const [caseData, setCaseData] = useState(null);
@@ -94,8 +89,16 @@ export default function CaseDetailPage() {
   }, [caseId]);
 
   useEffect(() => {
-    fetchCaseDetail();
-    fetchInvestigation();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        fetchCaseDetail();
+        fetchInvestigation();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchCaseDetail, fetchInvestigation]);
 
   const handleGenerateInvestigation = async (isRegenerate = false) => {

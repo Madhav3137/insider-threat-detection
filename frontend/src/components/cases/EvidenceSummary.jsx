@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, ShieldAlert, Info, Database, User, Calendar, Cpu } from 'lucide-react';
+import { Activity, Info, Database, User, Calendar } from 'lucide-react';
 import AnomalyScoreGauge from '../common/AnomalyScoreGauge';
 import SeverityBadge from '../common/SeverityBadge';
 import SourceBadge from './SourceBadge';
@@ -13,7 +13,6 @@ export default function EvidenceSummary({
   // Aggregate anomaly score across alerts or from highest alert
   const scores = alerts.map((a) => a.anomaly_score).filter((s) => typeof s === 'number');
   const maxScore = scores.length > 0 ? Math.max(...scores) : (caseData?.severity === 'CRITICAL' ? 95 : caseData?.severity === 'HIGH' ? 82 : 65);
-  const avgScore = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : maxScore;
 
   // Extract deviations from alerts or evidence package
   let topDeviations = [];

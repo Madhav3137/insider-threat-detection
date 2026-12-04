@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   Play,
@@ -12,9 +12,6 @@ import {
   Flame,
   Clock,
   HardDrive,
-  FileSpreadsheet,
-  Mail,
-  Globe,
   Terminal,
   Cpu,
   Layers,
@@ -22,7 +19,6 @@ import {
   Info,
 } from 'lucide-react';
 import {
-  getSimulationScenarios,
   runSimulation,
   runLiveSimulation,
   resetSimulation,

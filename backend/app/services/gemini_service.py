@@ -274,15 +274,18 @@ class GeminiThreatExplainer:
             if not raw_text:
                 # Attempt to extract text from candidates/parts or diagnose finish reason
                 finish_reason = None
-                if getattr(response, "candidates", None) and len(response.candidates) > 0:
-                    cand = response.candidates[0]
+                candidates = getattr(response, "candidates", None) or []
+                if len(candidates) > 0:
+                    cand = candidates[0]
                     finish_reason = getattr(cand, "finish_reason", None)
-                    if getattr(cand, "content", None) and getattr(cand.content, "parts", None):
-                        text_parts = [
-                            getattr(p, "text", "") for p in cand.content.parts if getattr(p, "text", None)
-                        ]
-                        if text_parts:
-                            raw_text = "".join(text_parts)
+                    content = getattr(cand, "content", None)
+                    parts = getattr(content, "parts", None) or []
+                    text_parts = [
+                        p_text for p in parts
+                        if isinstance((p_text := getattr(p, "text", None)), str) and p_text
+                    ]
+                    if text_parts:
+                        raw_text = "".join(text_parts)
 
                 if not raw_text:
                     raise ValueError(
@@ -873,15 +876,18 @@ class GeminiThreatExplainer:
             raw_text = response.text
             if not raw_text:
                 finish_reason = None
-                if getattr(response, "candidates", None) and len(response.candidates) > 0:
-                    cand = response.candidates[0]
+                candidates = getattr(response, "candidates", None) or []
+                if len(candidates) > 0:
+                    cand = candidates[0]
                     finish_reason = getattr(cand, "finish_reason", None)
-                    if getattr(cand, "content", None) and getattr(cand.content, "parts", None):
-                        text_parts = [
-                            getattr(p, "text", "") for p in cand.content.parts if getattr(p, "text", None)
-                        ]
-                        if text_parts:
-                            raw_text = "".join(text_parts)
+                    content = getattr(cand, "content", None)
+                    parts = getattr(content, "parts", None) or []
+                    text_parts = [
+                        p_text for p in parts
+                        if isinstance((p_text := getattr(p, "text", None)), str) and p_text
+                    ]
+                    if text_parts:
+                        raw_text = "".join(text_parts)
 
                 if not raw_text:
                     raise ValueError(

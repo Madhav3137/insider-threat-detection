@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ListChecks, CheckCircle2, Circle, AlertCircle, Info } from 'lucide-react';
+import { ListChecks, CheckCircle2, Circle, Info } from 'lucide-react';
 
 export default function InvestigationSteps({ steps = [] }) {
   const [completedSteps, setCompletedSteps] = useState({});

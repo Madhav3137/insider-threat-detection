@@ -33,7 +33,7 @@ def extract_date_and_time_parts(date_series: pd.Series) -> Tuple[pd.Series, pd.S
     
     # Fast vectorized weekday calculation using pandas datetime conversion on unique dates
     unique_dates = pd.Series(norm_date.unique())
-    weekday_map = pd.to_datetime(unique_dates).dt.dayofweek
+    weekday_map = pd.to_datetime(unique_dates).dt.day_of_week
     is_weekend_map = dict(zip(unique_dates, (weekday_map >= 5).astype(int)))
     is_weekend = norm_date.map(is_weekend_map).fillna(0).astype(int)
     

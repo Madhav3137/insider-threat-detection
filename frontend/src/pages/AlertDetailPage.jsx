@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -18,7 +18,7 @@ import DeviationBarChart from '../components/alerts/DeviationBarChart';
 import AIIncidentBriefCard from '../components/alerts/AIIncidentBriefCard';
 import ErrorAlert from '../components/common/ErrorAlert';
 import { LoadingSpinner } from '../components/common/LoadingSkeleton';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 
 export default function AlertDetailPage() {
   const { id } = useParams();
@@ -41,7 +41,7 @@ export default function AlertDetailPage() {
   const [generatingBrief, setGeneratingBrief] = useState(false);
   const [briefSource, setBriefSource] = useState('gemini');
 
-  const fetchAlertDetail = async () => {
+  const fetchAlertDetail = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -58,11 +58,17 @@ export default function AlertDetailPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
-    fetchAlertDetail();
-  }, [id]);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchAlertDetail();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAlertDetail]);
 
   const handleCreateCase = async () => {
     try {

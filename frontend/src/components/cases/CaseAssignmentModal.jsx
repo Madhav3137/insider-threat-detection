@@ -1,42 +1,35 @@
 import React, { useState, useEffect } from 'react';
-import { X, UserCheck, AlertTriangle, User, Check } from 'lucide-react';
+import { X, UserCheck, AlertTriangle, User } from 'lucide-react';
 import { assignCase, getUsers } from '../../services/api';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 
-export default function CaseAssignmentModal({ isOpen, onClose, caseId, onAssigned }) {
+function CaseAssignmentModalInner({ onClose, caseId, onAssigned }) {
   const { user: currentUser } = useAuth();
-  const [assignedUserId, setAssignedUserId] = useState('');
+  const [assignedUserId, setAssignedUserId] = useState(() => currentUser?.user_id || '');
   const [notes, setNotes] = useState('');
   const [analysts, setAnalysts] = useState([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setAssignedUserId(currentUser?.user_id || '');
-    setNotes('');
-    setError(null);
-
+    let active = true;
     const loadUsers = async () => {
       try {
-        setLoadingUsers(true);
         const data = await getUsers();
-        // If users API returns array or items
+        if (!active) return;
         const list = Array.isArray(data) ? data : data.items || [];
         setAnalysts(list);
-      } catch (err) {
+      } catch {
         // Non-admin will get 403, fallback to self-assignment or manual ID
-        setAnalysts([]);
-      } finally {
-        setLoadingUsers(false);
+        if (active) setAnalysts([]);
       }
     };
 
     loadUsers();
-  }, [isOpen, currentUser]);
-
-  if (!isOpen) return null;
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -184,4 +177,9 @@ export default function CaseAssignmentModal({ isOpen, onClose, caseId, onAssigne
       </div>
     </div>
   );
+}
+
+export default function CaseAssignmentModal({ isOpen, ...props }) {
+  if (!isOpen) return null;
+  return <CaseAssignmentModalInner {...props} />;
 }

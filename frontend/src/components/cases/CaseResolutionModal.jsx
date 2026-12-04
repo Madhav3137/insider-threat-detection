@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { resolveCase } from '../../services/api';
 
 const RESOLUTION_TYPES = [
@@ -35,22 +35,12 @@ const RESOLUTION_TYPES = [
   },
 ];
 
-export default function CaseResolutionModal({ isOpen, onClose, caseId, onResolved }) {
+function CaseResolutionModalInner({ onClose, caseId, onResolved }) {
   const [resolutionType, setResolutionType] = useState('FALSE_POSITIVE');
   const [summary, setSummary] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setResolutionType('FALSE_POSITIVE');
-    setSummary('');
-    setNotes('');
-    setError(null);
-  }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -206,4 +196,9 @@ export default function CaseResolutionModal({ isOpen, onClose, caseId, onResolve
       </div>
     </div>
   );
+}
+
+export default function CaseResolutionModal({ isOpen, ...props }) {
+  if (!isOpen) return null;
+  return <CaseResolutionModalInner {...props} />;
 }

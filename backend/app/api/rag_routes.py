@@ -4,6 +4,7 @@ Enforces RBAC: Ingestion and Deletion require ADMIN; Query and Inspection access
 """
 
 import email
+from email.message import Message
 import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
@@ -60,35 +61,49 @@ def parse_rag_upload_payload(body: bytes, content_type: str, query_params: Dict[
         file_bytes: Optional[bytes] = None
 
         if msg.is_multipart():
-            for part in msg.get_payload():
-                cd = part.get("Content-Disposition", "")
-                fn = part.get_filename()
-                if fn:
-                    filename = fn
-                    payload = part.get_payload(decode=True)
-                    file_bytes = payload if isinstance(payload, bytes) else (payload.encode("utf-8") if payload else b"")
-                else:
-                    # Check for form fields
-                    name_part = None
-                    for token in cd.split(";"):
-                        token = token.strip()
-                        if token.startswith("name="):
-                            name_part = token.split("=", 1)[1].strip('"\'')
-                    if name_part:
-                        val = part.get_payload(decode=True)
-                        val_str = val.decode("utf-8", errors="ignore").strip() if isinstance(val, bytes) else (val or "").strip()
-                        if name_part in ("category", "source_type", "author", "title"):
-                            metadata[name_part] = val_str
-                        elif name_part == "force_reindex":
-                            metadata["force_reindex"] = val_str.lower() in ("true", "1")
-                        elif name_part == "tags":
-                            if val_str.startswith("["):
-                                try:
-                                    metadata["tags"] = json.loads(val_str)
-                                except Exception:
-                                    metadata["tags"] = [t.strip() for t in val_str.split(",") if t.strip()]
+            parts = msg.get_payload()
+            if isinstance(parts, list):
+                for part in parts:
+                    if not isinstance(part, Message):
+                        continue
+                    cd = str(part.get("Content-Disposition", ""))
+                    fn = part.get_filename()
+                    if fn:
+                        filename = fn
+                        payload: Any = part.get_payload(decode=True)
+                        if isinstance(payload, bytes):
+                            file_bytes = payload
+                        elif isinstance(payload, str):
+                            file_bytes = payload.encode("utf-8")
+                        else:
+                            file_bytes = b""
+                    else:
+                        # Check for form fields
+                        name_part = None
+                        for token in cd.split(";"):
+                            token = token.strip()
+                            if token.startswith("name="):
+                                name_part = token.split("=", 1)[1].strip('"\'')
+                        if name_part:
+                            val: Any = part.get_payload(decode=True)
+                            if isinstance(val, bytes):
+                                val_str = val.decode("utf-8", errors="ignore").strip()
+                            elif isinstance(val, str):
+                                val_str = val.strip()
                             else:
-                                metadata["tags"] = [t.strip() for t in val_str.split(",") if t.strip()]
+                                val_str = ""
+                            if name_part in ("category", "source_type", "author", "title"):
+                                metadata[name_part] = val_str
+                            elif name_part == "force_reindex":
+                                metadata["force_reindex"] = val_str.lower() in ("true", "1")
+                            elif name_part == "tags":
+                                if val_str.startswith("["):
+                                    try:
+                                        metadata["tags"] = json.loads(val_str)
+                                    except Exception:
+                                        metadata["tags"] = [t.strip() for t in val_str.split(",") if t.strip()]
+                                else:
+                                    metadata["tags"] = [t.strip() for t in val_str.split(",") if t.strip()]
 
         if not filename or file_bytes is None:
             raise ValueError("No file found in upload payload.")
@@ -96,7 +111,7 @@ def parse_rag_upload_payload(body: bytes, content_type: str, query_params: Dict[
         return filename, file_bytes, metadata
 
     # Raw fallback
-    filename = query_params.get("filename", "playbook.md")
+    filename = str(query_params.get("filename") or "playbook.md")
     return filename, body, metadata
 
 

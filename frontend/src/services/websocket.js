@@ -89,7 +89,7 @@ class WebSocketService {
               console.error('[WebSocket] Error in message listener:', err);
             }
           });
-        } catch (err) {
+        } catch {
           // Handle non-JSON message (e.g. pong)
           if (event.data === 'pong') return;
           console.warn('[WebSocket] Received non-JSON message:', event.data);
@@ -148,7 +148,7 @@ class WebSocketService {
     if (this.socket) {
       try {
         this.socket.close(1000, 'Client disconnected');
-      } catch (e) {
+      } catch {
         // ignore
       }
       this.socket = null;

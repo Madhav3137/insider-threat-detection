@@ -6,11 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Radio,
-  AlertCircle,
 } from 'lucide-react';
 import { getCases, getCaseStats } from '../services/api';
-import { websocketService, ConnectionState } from '../services/websocket';
-import { useAuth } from '../context/AuthContext';
+import { websocketService } from '../services/websocket';
+import { useAuth } from '../context/useAuth';
 import CaseStats from '../components/cases/CaseStats';
 import CaseFilters from '../components/cases/CaseFilters';
 import CaseTable from '../components/cases/CaseTable';
@@ -37,7 +36,7 @@ export default function CasesPage() {
 
   // Pagination state
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(15);
+  const [limit] = useState(15);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -87,11 +86,23 @@ export default function CasesPage() {
 
   // Initial load
   useEffect(() => {
-    fetchStats();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchStats();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchStats]);
 
   useEffect(() => {
-    fetchCases();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) fetchCases();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchCases]);
 
   // Real-time WebSocket listener
