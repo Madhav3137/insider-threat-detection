@@ -1,35 +1,39 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  ChevronRight,
-  FolderKanban,
-  User,
-  Users,
-} from 'lucide-react';
+import { ChevronRight, FolderKanban, User, Users } from 'lucide-react';
 import SeverityBadge from '../common/SeverityBadge';
 import StatusBadge from '../common/StatusBadge';
 import SourceBadge from './SourceBadge';
+import { Badge } from '../ui/Badge';
+import { Button } from '../ui/Button';
+import { Card, CardBody } from '../ui/Card';
+import {
+  TableContainer,
+  Table,
+  TableHead,
+  TableHeaderCell,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '../ui/Table';
+
+const PRIORITY_VARIANT = {
+  P1: 'critical',
+  CRITICAL: 'critical',
+  P2: 'high',
+  HIGH: 'high',
+  P3: 'medium',
+  MEDIUM: 'medium',
+  P4: 'neutral',
+  LOW: 'neutral',
+};
 
 function PriorityBadge({ priority }) {
   const p = (priority || 'P3').toUpperCase();
-  const styles = {
-    P1: 'bg-red-950/80 text-red-300 border-red-800/80 font-bold',
-    CRITICAL: 'bg-red-950/80 text-red-300 border-red-800/80 font-bold',
-    P2: 'bg-orange-950/80 text-orange-300 border-orange-800/80',
-    HIGH: 'bg-orange-950/80 text-orange-300 border-orange-800/80',
-    P3: 'bg-yellow-950/80 text-yellow-300 border-yellow-800/80',
-    MEDIUM: 'bg-yellow-950/80 text-yellow-300 border-yellow-800/80',
-    P4: 'bg-slate-800 text-slate-300 border-slate-700',
-    LOW: 'bg-slate-800 text-slate-300 border-slate-700',
-  };
-  const activeStyle = styles[p] || styles.P3;
-
   return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono border ${activeStyle}`}
-    >
+    <Badge variant={PRIORITY_VARIANT[p] || 'medium'} mono size="sm">
       {p}
-    </span>
+    </Badge>
   );
 }
 
@@ -48,158 +52,164 @@ function formatDate(isoStr) {
   }
 }
 
-export default function CaseTable({ cases = [], loading = false, hasFilters = false, onResetFilters }) {
+export default function CaseTable({
+  cases = [],
+  loading = false,
+  hasFilters = false,
+  onResetFilters,
+}) {
   const navigate = useNavigate();
 
   if (loading) {
     return (
-      <div className="bg-slate-900/60 rounded-lg border border-slate-800 p-6 space-y-3">
-        {[...Array(6)].map((_, i) => (
-          <div key={i} className="h-12 rounded bg-slate-800/50 animate-pulse" />
-        ))}
-      </div>
+      <Card>
+        <CardBody className="space-y-3">
+          {[...Array(6)].map((_, i) => (
+            <div
+              key={i}
+              className="h-12 rounded-[var(--radius-md)] bg-surface-secondary animate-pulse"
+            />
+          ))}
+        </CardBody>
+      </Card>
     );
   }
 
   if (!cases || cases.length === 0) {
     return (
-      <div className="bg-slate-900/60 rounded-lg border border-slate-800 p-12 text-center flex flex-col items-center justify-center space-y-3">
-        <div className="w-12 h-12 rounded-full bg-slate-800/80 border border-slate-700 flex items-center justify-center text-slate-400">
-          <FolderKanban className="w-6 h-6" />
-        </div>
-        <h3 className="text-sm font-mono font-bold text-slate-200">
-          {hasFilters ? 'No cases match your current filters.' : 'No investigation cases yet.'}
-        </h3>
-        <p className="text-xs text-slate-400 max-w-md">
-          {hasFilters
-            ? 'Try broadening your filter criteria or reset search parameters.'
-            : 'Escalate an anomaly alert from the Alerts Queue or click "+ Create Case" to initiate an incident investigation.'}
-        </p>
-        {hasFilters && onResetFilters && (
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="mt-2 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-slate-700 text-xs font-mono font-medium transition-colors"
-          >
-            Clear All Filters
-          </button>
-        )}
-      </div>
+      <Card>
+        <CardBody className="py-12 text-center flex flex-col items-center justify-center space-y-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-secondary border border-border-subtle text-fg-muted">
+            <FolderKanban className="h-5 w-5" />
+          </div>
+          <h3 className="text-sm font-semibold text-fg-primary">
+            {hasFilters ? 'No cases match your current filters' : 'No investigation cases yet'}
+          </h3>
+          <p className="text-xs text-fg-secondary max-w-md">
+            {hasFilters
+              ? 'Try broadening your filter criteria or reset search parameters.'
+              : 'Escalate an anomaly alert from the Alerts Queue or click "Create Case" to initiate an incident investigation.'}
+          </p>
+          {hasFilters && onResetFilters && (
+            <Button variant="secondary" size="sm" onClick={onResetFilters} className="mt-2">
+              Clear All Filters
+            </Button>
+          )}
+        </CardBody>
+      </Card>
     );
   }
 
   return (
-    <div className="bg-slate-900/80 rounded-lg border border-slate-800 overflow-hidden shadow-xl">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-950/80 text-slate-400 uppercase font-mono tracking-wider border-b border-slate-800">
-            <tr>
-              <th className="py-3 px-4 font-semibold">Case ID</th>
-              <th className="py-3 px-4 font-semibold">Title</th>
-              <th className="py-3 px-4 font-semibold">Severity</th>
-              <th className="py-3 px-4 font-semibold">Priority</th>
-              <th className="py-3 px-4 font-semibold">Status</th>
-              <th className="py-3 px-4 font-semibold">Affected Users</th>
-              <th className="py-3 px-4 font-semibold">Source</th>
-              <th className="py-3 px-4 font-semibold">Assigned To</th>
-              <th className="py-3 px-4 font-semibold">Updated</th>
-              <th className="py-3 px-4 font-semibold text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-850">
-            {cases.map((c) => {
-              const affectedUsers = c.affected_user_ids || [];
-              const assignedName = c.assigned_to?.name || c.assigned_to?.email || 'Unassigned';
+    <TableContainer>
+      <Table>
+        <TableHead>
+          <tr>
+            <TableHeaderCell>Case ID</TableHeaderCell>
+            <TableHeaderCell>Title</TableHeaderCell>
+            <TableHeaderCell>Severity</TableHeaderCell>
+            <TableHeaderCell>Priority</TableHeaderCell>
+            <TableHeaderCell>Status</TableHeaderCell>
+            <TableHeaderCell>Users</TableHeaderCell>
+            <TableHeaderCell>Source</TableHeaderCell>
+            <TableHeaderCell>Assigned To</TableHeaderCell>
+            <TableHeaderCell>Updated</TableHeaderCell>
+            <TableHeaderCell align="right">Actions</TableHeaderCell>
+          </tr>
+        </TableHead>
+        <TableBody>
+          {cases.map((c) => {
+            const affectedUsers = c.affected_user_ids || [];
+            const assignedName = c.assigned_to?.name || c.assigned_to?.email || 'Unassigned';
 
-              return (
-                <tr
-                  key={c.case_id}
-                  onClick={() => navigate(`/cases/${c.case_id}`)}
-                  className="hover:bg-slate-850/60 transition-colors cursor-pointer group"
-                >
-                  {/* Case ID */}
-                  <td className="py-3.5 px-4 font-mono font-bold text-cyan-400 whitespace-nowrap">
-                    <span className="group-hover:underline flex items-center gap-1.5">
-                      <FolderKanban className="w-3.5 h-3.5 opacity-70" />
-                      {c.case_id}
-                    </span>
-                  </td>
+            return (
+              <TableRow
+                key={c.case_id}
+                interactive
+                onClick={() => navigate(`/cases/${c.case_id}`)}
+                className="group"
+              >
+                <TableCell mono className="whitespace-nowrap text-xs font-semibold text-accent">
+                  <span className="inline-flex items-center gap-1.5 group-hover:underline">
+                    <FolderKanban className="h-3.5 w-3.5 opacity-80 shrink-0" />
+                    {c.case_id}
+                  </span>
+                </TableCell>
 
-                  {/* Title */}
-                  <td className="py-3.5 px-4 text-slate-200 font-medium max-w-xs truncate">
-                    <span title={c.title}>{c.title}</span>
-                  </td>
+                <TableCell className="max-w-[140px] lg:max-w-[175px] xl:max-w-[220px] truncate text-xs font-medium text-fg-primary">
+                  <span title={c.title}>{c.title}</span>
+                </TableCell>
 
-                  {/* Severity */}
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <SeverityBadge severity={c.severity} />
-                  </td>
+                <TableCell className="whitespace-nowrap">
+                  <SeverityBadge severity={c.severity} />
+                </TableCell>
 
-                  {/* Priority */}
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <PriorityBadge priority={c.priority} />
-                  </td>
+                <TableCell className="whitespace-nowrap">
+                  <PriorityBadge priority={c.priority} />
+                </TableCell>
 
-                  {/* Status */}
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <StatusBadge status={c.status} />
-                  </td>
+                <TableCell className="whitespace-nowrap">
+                  <StatusBadge status={c.status} />
+                </TableCell>
 
-                  {/* Affected Users */}
-                  <td className="py-3.5 px-4 font-mono text-slate-300">
-                    {affectedUsers.length > 0 ? (
-                      <div className="flex items-center gap-1">
-                        <Users className="w-3 h-3 text-slate-500" />
-                        <span className="truncate max-w-[120px]" title={affectedUsers.join(', ')}>
-                          {affectedUsers[0]}
-                          {affectedUsers.length > 1 && ` +${affectedUsers.length - 1}`}
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-slate-500">—</span>
-                    )}
-                  </td>
-
-                  {/* Source Badge */}
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <SourceBadge
-                      source={c.source}
-                      isSimulated={c.is_simulated}
-                      relatedAlertCount={(c.related_alert_ids || []).length}
-                    />
-                  </td>
-
-                  {/* Assigned To */}
-                  <td className="py-3.5 px-4 font-mono text-slate-300 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5">
-                      <User className="w-3 h-3 text-slate-500" />
-                      <span className={c.assigned_to ? 'text-slate-300' : 'text-slate-500 italic'}>
-                        {assignedName}
+                <TableCell mono className="whitespace-nowrap text-xs text-fg-secondary">
+                  {affectedUsers.length > 0 ? (
+                    <div className="flex items-center gap-1">
+                      <Users className="h-3.5 w-3.5 text-fg-muted shrink-0" />
+                      <span className="truncate max-w-[96px]" title={affectedUsers.join(', ')}>
+                        {affectedUsers[0]}
+                        {affectedUsers.length > 1 && ` +${affectedUsers.length - 1}`}
                       </span>
                     </div>
-                  </td>
+                  ) : (
+                    <span className="text-fg-muted">—</span>
+                  )}
+                </TableCell>
 
-                  {/* Updated */}
-                  <td className="py-3.5 px-4 font-mono text-slate-400 whitespace-nowrap">
-                    {formatDate(c.updated_at || c.created_at)}
-                  </td>
+                <TableCell className="whitespace-nowrap">
+                  <SourceBadge
+                    source={c.source}
+                    isSimulated={c.is_simulated}
+                    relatedAlertCount={(c.related_alert_ids || []).length}
+                  />
+                </TableCell>
 
-                  {/* Actions */}
-                  <td className="py-3.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                    <Link
-                      to={`/cases/${c.case_id}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-cyan-950/80 text-slate-300 hover:text-cyan-300 border border-slate-700 hover:border-cyan-800 transition-colors font-medium text-xs font-mono"
+                <TableCell className="whitespace-nowrap text-xs text-fg-secondary">
+                  <div className="flex items-center gap-1.5 max-w-[115px] xl:max-w-[140px]">
+                    <User className="h-3.5 w-3.5 text-fg-muted shrink-0" />
+                    <span
+                      title={assignedName}
+                      className={`truncate ${
+                        c.assigned_to ? 'text-fg-primary font-medium' : 'text-fg-muted italic'
+                      }`}
                     >
-                      <span>Investigate</span>
-                      <ChevronRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
-                    </Link>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
+                      {assignedName}
+                    </span>
+                  </div>
+                </TableCell>
+
+                <TableCell mono className="whitespace-nowrap text-xs text-fg-secondary tabular-nums">
+                  {formatDate(c.updated_at || c.created_at)}
+                </TableCell>
+
+                <TableCell
+                  align="right"
+                  className="whitespace-nowrap"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Link
+                    to={`/cases/${c.case_id}`}
+                    className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-2 py-1 text-xs font-medium text-fg-primary hover:border-border-strong hover:bg-surface-elevated transition-colors"
+                  >
+                    <span>Investigate</span>
+                    <ChevronRight className="h-3 w-3 text-fg-muted group-hover:translate-x-0.5 transition-transform shrink-0" />
+                  </Link>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </TableContainer>
   );
 }

@@ -3,36 +3,34 @@ import React from 'react';
 export default function AnomalyScoreGauge({ score, size = 'md' }) {
   const numScore = parseFloat(score) || 0.0;
 
-  // Determine color palette based on anomaly score
-  let color = 'text-cyan-400';
-  let barColor = 'bg-cyan-500';
-  let bgGlow = 'border-cyan-500/30 bg-cyan-950/20';
+  let textColor = 'text-[var(--status-low)]';
+  let barColor = 'bg-[var(--status-low)]';
+  let containerColors = 'border-[var(--status-low-border)] bg-[var(--status-low-bg)]';
 
   if (numScore >= 90.0) {
-    color = 'text-red-400';
-    barColor = 'bg-red-500';
-    bgGlow = 'border-red-500/40 bg-red-950/30';
+    textColor = 'text-[var(--status-critical)]';
+    barColor = 'bg-[var(--status-critical)]';
+    containerColors = 'border-[var(--status-critical-border)] bg-[var(--status-critical-bg)]';
   } else if (numScore >= 75.0) {
-    color = 'text-orange-400';
-    barColor = 'bg-orange-500';
-    bgGlow = 'border-orange-500/40 bg-orange-950/30';
+    textColor = 'text-[var(--status-high)]';
+    barColor = 'bg-[var(--status-high)]';
+    containerColors = 'border-[var(--status-high-border)] bg-[var(--status-high-bg)]';
   } else if (numScore >= 50.0) {
-    color = 'text-yellow-400';
-    barColor = 'bg-yellow-500';
-    bgGlow = 'border-yellow-500/40 bg-yellow-950/30';
+    textColor = 'text-[var(--status-medium)]';
+    barColor = 'bg-[var(--status-medium)]';
+    containerColors = 'border-[var(--status-medium-border)] bg-[var(--status-medium-bg)]';
   }
+
+  const pct = `${Math.min(100, Math.max(0, numScore))}%`;
 
   if (size === 'sm') {
     return (
       <div className="flex items-center gap-2">
-        <span className={`font-mono font-bold text-sm ${color}`}>
+        <span className={`font-mono tabular-nums font-semibold text-sm ${textColor}`}>
           {numScore.toFixed(1)}
         </span>
-        <div className="w-12 h-1.5 bg-slate-800 rounded-full overflow-hidden">
-          <div
-            className={`h-full ${barColor}`}
-            style={{ width: `${Math.min(100, Math.max(0, numScore))}%` }}
-          />
+        <div className="w-12 h-1.5 bg-surface-secondary rounded-full overflow-hidden border border-border-subtle">
+          <div className={`h-full ${barColor}`} style={{ width: pct }} />
         </div>
       </div>
     );
@@ -40,37 +38,37 @@ export default function AnomalyScoreGauge({ score, size = 'md' }) {
 
   if (size === 'lg') {
     return (
-      <div className={`flex flex-col items-center justify-center p-4 rounded-xl border ${bgGlow}`}>
-        <div className="text-xs uppercase tracking-widest text-slate-400 mb-1">Anomaly Severity Index</div>
+      <div
+        className={`flex flex-col items-center justify-center p-4 rounded-[var(--radius-lg)] border ${containerColors}`}
+      >
+        <div className="text-[11px] font-medium uppercase tracking-wider text-fg-secondary mb-1">
+          Anomaly Severity Index
+        </div>
         <div className="flex items-baseline gap-1">
-          <span className={`text-4xl font-extrabold font-mono tracking-tight ${color}`}>
+          <span className={`text-3xl sm:text-4xl font-semibold font-mono tabular-nums tracking-tight ${textColor}`}>
             {numScore.toFixed(1)}
           </span>
-          <span className="text-sm font-semibold text-slate-500">/ 100</span>
+          <span className="text-xs font-mono text-fg-muted">/ 100</span>
         </div>
-        <div className="w-full max-w-[180px] h-2 bg-slate-800 rounded-full overflow-hidden mt-3">
-          <div
-            className={`h-full transition-all duration-500 ${barColor}`}
-            style={{ width: `${Math.min(100, Math.max(0, numScore))}%` }}
-          />
+        <div className="w-full max-w-[180px] h-2 bg-surface rounded-full overflow-hidden mt-3 border border-border-subtle">
+          <div className={`h-full transition-all duration-300 ${barColor}`} style={{ width: pct }} />
         </div>
-        <div className="text-[11px] text-slate-400 mt-2 font-mono">
-          Isolation Forest normalized path length
+        <div className="text-[11px] text-fg-secondary mt-2 font-mono">
+          Isolation Forest normalized score
         </div>
       </div>
     );
   }
 
   return (
-    <div className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-md border ${bgGlow}`}>
-      <span className={`font-mono font-bold text-base ${color}`}>
+    <div
+      className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-[var(--radius-sm)] border ${containerColors}`}
+    >
+      <span className={`font-mono tabular-nums font-semibold text-sm ${textColor}`}>
         {numScore.toFixed(1)}
       </span>
-      <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
-        <div
-          className={`h-full ${barColor}`}
-          style={{ width: `${Math.min(100, Math.max(0, numScore))}%` }}
-        />
+      <div className="w-14 h-1.5 bg-surface rounded-full overflow-hidden border border-border-subtle">
+        <div className={`h-full ${barColor}`} style={{ width: pct }} />
       </div>
     </div>
   );

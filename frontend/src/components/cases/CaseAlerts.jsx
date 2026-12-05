@@ -2,11 +2,9 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BellRing,
-  Link as LinkIcon,
   Unlink,
   ExternalLink,
   Plus,
-  X,
   AlertTriangle,
 } from 'lucide-react';
 import SeverityBadge from '../common/SeverityBadge';
@@ -14,6 +12,20 @@ import StatusBadge from '../common/StatusBadge';
 import AnomalyScoreGauge from '../common/AnomalyScoreGauge';
 import SourceBadge from './SourceBadge';
 import { linkAlertToCase, unlinkAlertFromCase } from '../../services/api';
+import { Card, CardHeader, CardBody } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
+import { Modal } from '../ui/Modal';
+import { Input } from '../ui/Input';
+import {
+  TableContainer,
+  Table,
+  TableHead,
+  TableHeaderCell,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '../ui/Table';
 
 export default function CaseAlerts({
   caseId,
@@ -47,10 +59,10 @@ export default function CaseAlerts({
   };
 
   const handleUnlink = async (alertId) => {
-    const confirm = window.confirm(
+    const confirmed = window.confirm(
       `Unlink anomaly alert '${alertId}' from this case? The alert itself will NOT be deleted.`
     );
-    if (!confirm) return;
+    if (!confirmed) return;
 
     try {
       setUnlinkingId(alertId);
@@ -64,177 +76,155 @@ export default function CaseAlerts({
     }
   };
 
-  // Combine populated objects or fallback to IDs if detailed object not loaded
-  const alertsList = relatedAlerts.length > 0
-    ? relatedAlerts
-    : relatedAlertIds.map((id) => ({ alert_id: id }));
+  const alertsList =
+    relatedAlerts.length > 0
+      ? relatedAlerts
+      : relatedAlertIds.map((id) => ({ alert_id: id }));
 
   return (
-    <div className="bg-[#0d1322] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-xl space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2">
-          <BellRing className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-sm font-mono font-bold text-slate-100 uppercase tracking-wider">
-            Associated Anomaly Alerts
-          </h3>
-          <span className="px-2 py-0.5 rounded-full bg-slate-800 text-[10px] font-mono text-slate-400">
-            {alertsList.length}
-          </span>
-        </div>
-        {isAnalyst && (
-          <button
-            type="button"
-            onClick={() => setShowLinkModal(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-mono rounded bg-slate-800 hover:bg-cyan-950/80 text-cyan-400 hover:text-cyan-300 border border-slate-700 hover:border-cyan-800 transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Link Alert</span>
-          </button>
-        )}
-      </div>
-
-      {error && (
-        <div className="p-3 rounded-lg bg-red-950/60 border border-red-800/80 text-xs font-mono text-red-300 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* Alerts Table */}
-      {alertsList.length === 0 ? (
-        <div className="p-8 text-center rounded-lg bg-slate-900/40 border border-slate-800/80 text-slate-500 text-xs font-mono">
-          No alerts linked to this case. Click "Link Alert" to correlate an anomaly detection.
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-950/60 text-slate-400 uppercase font-mono tracking-wider border-b border-slate-800/80">
-              <tr>
-                <th className="py-2.5 px-3 font-semibold">Alert ID</th>
-                <th className="py-2.5 px-3 font-semibold">User</th>
-                <th className="py-2.5 px-3 font-semibold">Date</th>
-                <th className="py-2.5 px-3 font-semibold">Score</th>
-                <th className="py-2.5 px-3 font-semibold">Severity</th>
-                <th className="py-2.5 px-3 font-semibold">Status</th>
-                <th className="py-2.5 px-3 font-semibold">Source</th>
-                <th className="py-2.5 px-3 font-semibold text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-850">
-              {alertsList.map((alert) => (
-                <tr key={alert.alert_id} className="hover:bg-slate-850/40 transition-colors">
-                  <td className="py-3 px-3 font-mono font-bold text-cyan-400 whitespace-nowrap">
-                    <Link
-                      to={`/alerts/${alert.alert_id}`}
-                      className="hover:underline inline-flex items-center gap-1"
-                    >
-                      <span>{alert.alert_id}</span>
-                      <ExternalLink className="w-3 h-3 opacity-60" />
-                    </Link>
-                  </td>
-                  <td className="py-3 px-3 font-mono text-slate-300">
-                    {alert.user_id ? (
-                      <Link to={`/users/${alert.user_id}`} className="hover:text-cyan-300">
-                        {alert.user_id}
-                      </Link>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className="py-3 px-3 font-mono text-slate-400">{alert.date || '—'}</td>
-                  <td className="py-3 px-3">
-                    {alert.anomaly_score !== undefined ? (
-                      <AnomalyScoreGauge score={alert.anomaly_score} size="sm" />
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className="py-3 px-3">
-                    {alert.severity ? <SeverityBadge severity={alert.severity} /> : '—'}
-                  </td>
-                  <td className="py-3 px-3">
-                    {alert.status ? <StatusBadge status={alert.status} /> : '—'}
-                  </td>
-                  <td className="py-3 px-3">
-                    <SourceBadge source={alert.source} isSimulated={alert.is_simulated} />
-                  </td>
-                  <td className="py-3 px-3 text-right whitespace-nowrap">
-                    {isAnalyst && (
-                      <button
-                        type="button"
-                        disabled={unlinkingId === alert.alert_id}
-                        onClick={() => handleUnlink(alert.alert_id)}
-                        className="p-1 rounded text-slate-400 hover:text-red-400 hover:bg-slate-800 transition-colors"
-                        title="Unlink alert from this case"
-                      >
-                        <Unlink className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Link Alert Modal */}
-      {showLinkModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div
-            className="w-full max-w-md bg-[#0d1322] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-slate-950/60">
-              <div className="flex items-center gap-2">
-                <LinkIcon className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-mono font-bold text-slate-100 uppercase">
-                  Link Anomaly Alert
-                </h3>
-              </div>
-              <button
+    <Card>
+      <CardHeader
+        title="Associated Anomaly Alerts"
+        icon={BellRing}
+        actions={
+          <div className="flex items-center gap-2">
+            <Badge variant="neutral" mono size="sm">
+              {alertsList.length}
+            </Badge>
+            {isAnalyst && (
+              <Button
                 type="button"
-                onClick={() => setShowLinkModal(false)}
-                className="p-1 rounded text-slate-400 hover:text-slate-200"
+                variant="outline"
+                size="xs"
+                icon={Plus}
+                onClick={() => setShowLinkModal(true)}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleLinkSubmit} className="p-5 space-y-4">
-              <div>
-                <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-                  Anomaly Alert ID <span className="text-cyan-400">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={alertIdInput}
-                  onChange={(e) => setAlertIdInput(e.target.value)}
-                  placeholder="e.g., ALT-1234 or ALT-CERT-A1B2C3D4"
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowLinkModal(false)}
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold disabled:opacity-50"
-                >
-                  {submitting ? 'Linking...' : 'Link Alert'}
-                </button>
-              </div>
-            </form>
+                Link Alert
+              </Button>
+            )}
           </div>
-        </div>
-      )}
-    </div>
+        }
+      />
+
+      <CardBody className="space-y-4">
+        {error && (
+          <div className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-3 py-2.5 text-xs text-[var(--status-critical)]">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {alertsList.length === 0 ? (
+          <div className="rounded-[var(--radius-md)] border border-dashed border-border-subtle bg-surface-secondary/50 p-8 text-center text-xs text-fg-muted">
+            No alerts linked to this case. Click &quot;Link Alert&quot; to correlate an anomaly detection.
+          </div>
+        ) : (
+          <TableContainer>
+            <Table>
+              <TableHead>
+                <tr>
+                  <TableHeaderCell>Alert ID</TableHeaderCell>
+                  <TableHeaderCell>User</TableHeaderCell>
+                  <TableHeaderCell>Date</TableHeaderCell>
+                  <TableHeaderCell>Score</TableHeaderCell>
+                  <TableHeaderCell>Severity</TableHeaderCell>
+                  <TableHeaderCell>Status</TableHeaderCell>
+                  <TableHeaderCell>Source</TableHeaderCell>
+                  <TableHeaderCell align="right">Actions</TableHeaderCell>
+                </tr>
+              </TableHead>
+              <TableBody>
+                {alertsList.map((alert) => (
+                  <TableRow key={alert.alert_id}>
+                    <TableCell mono className="whitespace-nowrap font-semibold text-accent">
+                      <Link
+                        to={`/alerts/${alert.alert_id}`}
+                        className="inline-flex items-center gap-1 hover:underline"
+                      >
+                        <span>{alert.alert_id}</span>
+                        <ExternalLink className="h-3 w-3 opacity-70" />
+                      </Link>
+                    </TableCell>
+                    <TableCell mono className="whitespace-nowrap text-xs text-fg-primary">
+                      {alert.user_id ? (
+                        <Link to={`/users/${alert.user_id}`} className="hover:text-accent">
+                          {alert.user_id}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
+                    <TableCell mono className="whitespace-nowrap text-xs text-fg-secondary tabular-nums">
+                      {alert.date || '—'}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {alert.anomaly_score !== undefined ? (
+                        <AnomalyScoreGauge score={alert.anomaly_score} size="sm" />
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {alert.severity ? <SeverityBadge severity={alert.severity} /> : '—'}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {alert.status ? <StatusBadge status={alert.status} /> : '—'}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <SourceBadge source={alert.source} isSimulated={alert.is_simulated} />
+                    </TableCell>
+                    <TableCell align="right" className="whitespace-nowrap">
+                      {isAnalyst && (
+                        <button
+                          type="button"
+                          disabled={unlinkingId === alert.alert_id}
+                          onClick={() => handleUnlink(alert.alert_id)}
+                          className="rounded-[var(--radius-sm)] p-1.5 text-fg-muted hover:text-[var(--status-critical)] hover:bg-surface-secondary transition-colors disabled:opacity-40"
+                          title="Unlink alert from this case"
+                        >
+                          <Unlink className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </CardBody>
+
+      <Modal
+        isOpen={showLinkModal}
+        onClose={() => setShowLinkModal(false)}
+        title="Link Anomaly Alert"
+        subtitle={`Associate an alert record with ${caseId}`}
+        size="sm"
+      >
+        <form onSubmit={handleLinkSubmit} className="space-y-4">
+          <Input
+            label="Anomaly Alert ID *"
+            mono
+            value={alertIdInput}
+            onChange={(e) => setAlertIdInput(e.target.value)}
+            placeholder="e.g., ALT-1234 or ALT-CERT-A1B2C3D4"
+            required
+          />
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-subtle">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowLinkModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" loading={submitting}>
+              {submitting ? 'Linking...' : 'Link Alert'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </Card>
   );
 }

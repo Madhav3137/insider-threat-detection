@@ -1,118 +1,161 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { Eye, Briefcase, Cpu } from 'lucide-react';
 import SeverityBadge from '../common/SeverityBadge';
 import StatusBadge from '../common/StatusBadge';
-import AnomalyScoreGauge from '../common/AnomalyScoreGauge';
+import { Badge } from '../ui/Badge';
+import {
+  TableContainer,
+  Table,
+  TableHead,
+  TableHeaderCell,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '../ui/Table';
+import EmptyState from '../common/EmptyState';
 
-export default function AlertTable({ alerts = [], compact = false }) {
-  if (!alerts || alerts.length === 0) {
+export function AlertTable({ alerts = [], compact = false }) {
+  if (!alerts.length) {
     return (
-      <div className="p-8 text-center text-xs text-slate-500 font-mono">
-        No anomaly alerts found.
-      </div>
+      <EmptyState
+        title="No alerts match the current criteria"
+        message="Adjust active filters or run behavioral telemetry detection to surface incidents."
+      />
     );
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-xs">
-        <thead className="bg-slate-900/80 text-slate-400 uppercase font-mono tracking-wider border-b border-slate-800">
+    <TableContainer>
+      <Table>
+        <TableHead>
           <tr>
-            <th className="py-3 px-4 font-semibold">User ID</th>
-            <th className="py-3 px-4 font-semibold">Date</th>
-            <th className="py-3 px-4 font-semibold">Anomaly Score</th>
-            <th className="py-3 px-4 font-semibold">Severity</th>
-            <th className="py-3 px-4 font-semibold">Status</th>
-            {!compact && <th className="py-3 px-4 font-semibold">Top Behavioral Deviation</th>}
-            <th className="py-3 px-4 font-semibold text-right">Action</th>
+            <TableHeaderCell>Alert ID</TableHeaderCell>
+            <TableHeaderCell>Subject</TableHeaderCell>
+            <TableHeaderCell>Date</TableHeaderCell>
+            <TableHeaderCell align="right">Score</TableHeaderCell>
+            <TableHeaderCell>Severity</TableHeaderCell>
+            {!compact && <TableHeaderCell>Type</TableHeaderCell>}
+            <TableHeaderCell>Status</TableHeaderCell>
+            <TableHeaderCell>Case</TableHeaderCell>
+            <TableHeaderCell align="right">Action</TableHeaderCell>
           </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-850">
+        </TableHead>
+        <TableBody>
           {alerts.map((alert) => {
             const isModelAnomaly =
               alert.is_anomaly !== false && alert.alert_type !== 'INFORMATIONAL_OBSERVATION';
-            const topDev = alert.behavioral_deviations?.[0];
-            const devText = topDev
-              ? `${topDev.feature.replace(/_/g, ' ')} (+${Number(topDev.z_score).toFixed(1)}σ)`
-              : isModelAnomaly
-              ? 'Multi-vector anomaly'
-              : 'Sub-threshold observation';
+            const score = typeof alert.anomaly_score === 'number' ? alert.anomaly_score : 0;
 
             return (
-              <tr
-                key={alert.alert_id || `${alert.user_id}-${alert.date}`}
-                className="hover:bg-slate-850/60 transition-colors group"
-              >
-                {/* User ID */}
-                <td className="py-3 px-4 font-mono font-bold text-slate-200">
-                  <span className="text-cyan-400 font-medium">#</span>
-                  {alert.user_id}
-                </td>
+              <TableRow key={alert.alert_id} interactive>
+                <TableCell mono className="whitespace-nowrap text-xs">
+                  <Link
+                    to={`/alerts/${alert.alert_id}`}
+                    className="font-medium text-accent hover:underline"
+                    title={alert.alert_id}
+                  >
+                    {alert.alert_id}
+                  </Link>
+                </TableCell>
 
-                {/* Date */}
-                <td className="py-3 px-4 font-mono text-slate-400">
-                  {alert.date}
-                </td>
-
-                {/* Anomaly Score */}
-                <td className="py-3 px-4">
-                  <AnomalyScoreGauge score={alert.anomaly_score} size="sm" />
-                </td>
-
-                {/* Severity */}
-                <td className="py-3 px-4">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <SeverityBadge severity={alert.severity} />
-                    {!isModelAnomaly && (
-                      <span
-                        className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 font-mono text-[9px] uppercase"
-                        title="Elevated score below Isolation Forest binary anomaly threshold"
-                      >
-                        Observation
-                      </span>
-                    )}
+                <TableCell className="whitespace-nowrap">
+                  <div className="flex items-center gap-1.5">
+                    <Link
+                      to={`/users/${alert.user_id}`}
+                      className="font-mono text-xs font-medium text-fg-primary hover:text-accent transition-colors"
+                    >
+                      {alert.user_id}
+                    </Link>
+                    {alert.user_type === 'SIMULATED' || alert.is_simulated ? (
+                      <Badge variant="info" size="sm">
+                        SIM
+                      </Badge>
+                    ) : null}
                   </div>
-                </td>
+                </TableCell>
 
-                {/* Status */}
-                <td className="py-3 px-4">
-                  <StatusBadge status={alert.status} />
-                </td>
+                <TableCell mono className="whitespace-nowrap text-xs text-fg-secondary tabular-nums">
+                  {alert.date}
+                </TableCell>
 
-                {/* Top Deviation (Full table only) */}
+                <TableCell align="right" className="whitespace-nowrap">
+                  <div className="inline-flex items-center gap-2 justify-end">
+                    <div className="hidden 2xl:block w-12 h-1.5 rounded-full bg-surface-secondary overflow-hidden border border-border-subtle">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, score))}%`,
+                          backgroundColor:
+                            score >= 85
+                              ? 'var(--status-critical)'
+                              : score >= 65
+                              ? 'var(--status-high)'
+                              : score >= 40
+                              ? 'var(--status-medium)'
+                              : 'var(--status-low)',
+                        }}
+                      />
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-fg-primary tabular-nums w-10 text-right">
+                      {score.toFixed(1)}
+                    </span>
+                  </div>
+                </TableCell>
+
+                <TableCell className="whitespace-nowrap">
+                  <SeverityBadge severity={alert.severity} />
+                </TableCell>
+
                 {!compact && (
-                  <td className="py-3 px-4 text-slate-300 font-mono text-[11px] truncate max-w-xs">
-                    <span className="text-slate-500">Trigger:</span> {devText}
-                  </td>
+                  <TableCell className="whitespace-nowrap">
+                    {isModelAnomaly ? (
+                      <Badge variant="teal" size="sm">
+                        <Cpu className="h-3 w-3" />
+                        ML Anomaly
+                      </Badge>
+                    ) : (
+                      <Badge variant="neutral" size="sm">
+                        Observation
+                      </Badge>
+                    )}
+                  </TableCell>
                 )}
 
-                {/* Action Link */}
-                <td className="py-3 px-4 text-right">
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    {alert.case_id && (
-                      <Link
-                        to={`/cases/${alert.case_id}`}
-                        className="inline-flex items-center px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 transition-colors font-mono text-[10px] font-bold cursor-pointer"
-                        title={`Linked to case ${alert.case_id}`}
-                      >
-                        {alert.case_id}
-                      </Link>
-                    )}
+                <TableCell className="whitespace-nowrap">
+                  <StatusBadge status={alert.status} />
+                </TableCell>
+
+                <TableCell className="whitespace-nowrap">
+                  {alert.case_id ? (
                     <Link
-                      to={`/alerts/${alert.alert_id}`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-cyan-950/80 text-slate-300 hover:text-cyan-300 border border-slate-700 hover:border-cyan-800 transition-colors font-medium text-xs font-mono cursor-pointer"
+                      to={`/cases/${alert.case_id}`}
+                      className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-tint)] px-2 py-0.5 font-mono text-[11px] font-medium text-accent hover:opacity-85 transition-opacity"
                     >
-                      <span>Investigate</span>
-                      <ChevronRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                      <Briefcase className="h-3 w-3 shrink-0" />
+                      <span>{alert.case_id}</span>
                     </Link>
-                  </div>
-                </td>
-              </tr>
+                  ) : (
+                    <span className="text-xs text-fg-muted">—</span>
+                  )}
+                </TableCell>
+
+                <TableCell align="right" className="whitespace-nowrap">
+                  <Link
+                    to={`/alerts/${alert.alert_id}`}
+                    className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-2 py-1 text-xs font-medium text-fg-primary hover:border-border-strong hover:bg-surface-elevated transition-colors"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-fg-muted shrink-0" />
+                    <span>Investigate</span>
+                  </Link>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </TableContainer>
   );
 }
+
+export default AlertTable;

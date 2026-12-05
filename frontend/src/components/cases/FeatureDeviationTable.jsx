@@ -1,5 +1,15 @@
 import React from 'react';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import { Badge } from '../ui/Badge';
+import {
+  TableContainer,
+  Table,
+  TableHead,
+  TableHeaderCell,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '../ui/Table';
 
 const FEATURE_LABEL_MAP = {
   login_count: 'Login Count',
@@ -27,81 +37,75 @@ const FEATURE_LABEL_MAP = {
 export default function FeatureDeviationTable({ deviations = [] }) {
   if (!deviations || deviations.length === 0) {
     return (
-      <div className="p-4 bg-slate-900/40 border border-slate-800 rounded-lg text-xs font-mono text-slate-500 text-center">
+      <div className="rounded-[var(--radius-md)] border border-dashed border-border-subtle bg-surface-secondary/50 p-4 text-center text-xs text-fg-muted">
         No statistically significant feature deviations recorded for this case.
       </div>
     );
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-xs font-mono">
-        <thead>
-          <tr className="border-b border-slate-800 text-[11px] text-slate-400 uppercase tracking-wider bg-slate-950/60">
-            <th className="py-2.5 px-3">Behavioral Metric</th>
-            <th className="py-2.5 px-3 text-right">Observed</th>
-            <th className="py-2.5 px-3 text-right">Baseline Mean</th>
-            <th className="py-2.5 px-3 text-right">Z-Score Deviation</th>
-            <th className="py-2.5 px-3">Direction</th>
+    <TableContainer>
+      <Table>
+        <TableHead>
+          <tr>
+            <TableHeaderCell>Behavioral Metric</TableHeaderCell>
+            <TableHeaderCell align="right">Observed</TableHeaderCell>
+            <TableHeaderCell align="right">Baseline Mean</TableHeaderCell>
+            <TableHeaderCell align="right">Z-Score</TableHeaderCell>
+            <TableHeaderCell>Direction</TableHeaderCell>
           </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-850">
+        </TableHead>
+        <TableBody>
           {deviations.map((item, idx) => {
             const rawKey = item.feature || item.metric || 'unknown_metric';
             const label = FEATURE_LABEL_MAP[rawKey] || rawKey.replace(/_/g, ' ');
             const observed = item.observed_value ?? item.value ?? item.current_value ?? 0;
             const baseline = item.baseline_mean ?? item.training_mean ?? item.baseline ?? 0.0;
             const zScore = item.z_score ?? item.std_deviation ?? item.deviation_sigma ?? 0.0;
-            const isHigh = zScore >= 2.0;
-            const isMedium = zScore >= 1.0 && zScore < 2.0;
 
-            let zClass = 'text-slate-400 bg-slate-900 border-slate-800';
-            if (isHigh) {
-              zClass = 'text-rose-300 bg-rose-950/80 border-rose-800/80';
-            } else if (isMedium) {
-              zClass = 'text-amber-300 bg-amber-950/80 border-amber-800/80';
-            }
+            const zVariant =
+              Math.abs(zScore) >= 2.0 ? 'critical' : Math.abs(zScore) >= 1.0 ? 'medium' : 'neutral';
 
             return (
-              <tr key={idx} className="hover:bg-slate-900/40 transition-colors">
-                <td className="py-2.5 px-3">
-                  <span className="font-semibold text-slate-200 block">{label}</span>
-                  <span className="text-[10px] text-slate-500 font-mono">{rawKey}</span>
-                </td>
-                <td className="py-2.5 px-3 text-right text-slate-100 font-bold">
+              <TableRow key={`${rawKey}-${idx}`}>
+                <TableCell>
+                  <span className="font-medium text-fg-primary block">{label}</span>
+                  <span className="font-mono text-[10px] text-fg-muted">{rawKey}</span>
+                </TableCell>
+                <TableCell align="right" mono className="font-semibold text-fg-primary tabular-nums">
                   {typeof observed === 'number' ? observed.toLocaleString() : observed}
-                </td>
-                <td className="py-2.5 px-3 text-right text-slate-400">
+                </TableCell>
+                <TableCell align="right" mono className="text-fg-secondary tabular-nums">
                   {typeof baseline === 'number' ? baseline.toFixed(2) : baseline}
-                </td>
-                <td className="py-2.5 px-3 text-right">
-                  <span className={`px-2 py-0.5 rounded text-[11px] font-bold border ${zClass}`}>
+                </TableCell>
+                <TableCell align="right">
+                  <Badge variant={zVariant} mono size="sm">
                     {zScore > 0 ? `+${zScore.toFixed(2)}σ` : `${zScore.toFixed(2)}σ`}
-                  </span>
-                </td>
-                <td className="py-2.5 px-3">
+                  </Badge>
+                </TableCell>
+                <TableCell>
                   {zScore > 0.5 ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-rose-400">
-                      <TrendingUp className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 text-xs text-[var(--status-critical)]">
+                      <TrendingUp className="h-3.5 w-3.5" />
                       <span>Elevated</span>
                     </span>
                   ) : zScore < -0.5 ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-cyan-400">
-                      <TrendingDown className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 text-xs text-accent">
+                      <TrendingDown className="h-3.5 w-3.5" />
                       <span>Suppressed</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-slate-500">
-                      <Minus className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                      <Minus className="h-3.5 w-3.5" />
                       <span>Nominal</span>
                     </span>
                   )}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </TableContainer>
   );
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { ListChecks, CheckCircle2, Circle, Info, RefreshCw, AlertCircle } from 'lucide-react';
+import { Badge } from '../ui/Badge';
 
 export default function InvestigationSteps({
   steps = [],
@@ -12,7 +13,7 @@ export default function InvestigationSteps({
 }) {
   if (!steps || steps.length === 0) {
     return (
-      <div className="p-4 bg-slate-900/50 border border-slate-800 rounded-lg text-xs font-mono text-slate-400">
+      <div className="rounded-[var(--radius-md)] border border-dashed border-border-subtle bg-surface-secondary/50 p-4 text-xs text-fg-muted">
         No specific investigative steps recommended for this behavioral profile.
       </div>
     );
@@ -21,7 +22,9 @@ export default function InvestigationSteps({
   const isStepCompleted = (idx, stepText) => {
     const saved = checklistItems?.[String(idx)] ?? checklistItems?.[idx];
     if (!saved || !saved.completed) return false;
-    if (saved.step_text && stepText && saved.step_text.trim() !== String(stepText).trim()) return false;
+    if (saved.step_text && stepText && saved.step_text.trim() !== String(stepText).trim()) {
+      return false;
+    }
     return true;
   };
 
@@ -38,36 +41,33 @@ export default function InvestigationSteps({
 
   return (
     <div className="space-y-3">
-      {/* Header with Advisory Warning */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-2">
         <div className="flex items-center gap-2">
-          <ListChecks className="w-4 h-4 text-cyan-400" />
-          <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
+          <ListChecks className="h-4 w-4 text-accent" />
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-primary">
             Recommended Investigation Steps ({completedCount}/{steps.length} Reviewed)
           </h4>
           {loading && (
-            <RefreshCw className="w-3.5 h-3.5 text-cyan-400 animate-spin" aria-label="Loading checklist" />
+            <RefreshCw className="h-3.5 w-3.5 text-accent animate-spin" aria-label="Loading checklist" />
           )}
         </div>
 
-        <span className="text-[10px] font-mono text-amber-400/90 bg-amber-950/40 border border-amber-900/60 px-2 py-0.5 rounded flex items-center gap-1 self-start">
-          <Info className="w-3 h-3" />
+        <Badge variant="warning" mono size="sm" className="self-start">
+          <Info className="h-3 w-3" />
           <span>AI-generated guidance — advisory only, no automated remediation</span>
-        </span>
+        </Badge>
       </div>
 
-      {/* Persistence error feedback */}
       {error && (
         <div
           role="alert"
-          className="p-2.5 bg-red-950/40 border border-red-800/70 rounded-lg text-xs font-mono text-red-300 flex items-center gap-2"
+          className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] p-2.5 text-xs text-[var(--status-critical)]"
         >
-          <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+          <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      {/* Checklist items */}
       <div className="space-y-2">
         {steps.map((step, idx) => {
           const isDone = isStepCompleted(idx, step);
@@ -91,27 +91,27 @@ export default function InvestigationSteps({
               }
               aria-label={isDone ? `Mark step ${idx + 1} as pending` : `Mark step ${idx + 1} as completed`}
               aria-pressed={isDone}
-              className={`w-full text-left flex items-start gap-3 p-3 rounded-lg border transition-all select-none ${
+              className={`w-full text-left flex items-start gap-3 rounded-[var(--radius-md)] border p-3 transition-colors select-none ${
                 isDone
-                  ? 'bg-emerald-950/20 border-emerald-800/50 text-slate-300'
-                  : 'bg-slate-900/70 border-slate-800 hover:border-cyan-800/60 text-slate-200'
+                  ? 'border-[var(--status-low-border)] bg-[var(--status-low-bg)] text-fg-secondary'
+                  : 'border-border-subtle bg-surface-secondary hover:border-[var(--accent-border)] text-fg-primary'
               } ${isInteractive ? 'cursor-pointer' : 'cursor-not-allowed opacity-80'}`}
             >
-              <span className="mt-0.5 flex-shrink-0 text-cyan-400">
+              <span className="mt-0.5 shrink-0 text-accent">
                 {isSaving ? (
-                  <RefreshCw className="w-4 h-4 text-cyan-400 animate-spin" />
+                  <RefreshCw className="h-4 w-4 text-accent animate-spin" />
                 ) : isDone ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="h-4 w-4 text-[var(--status-low)]" />
                 ) : (
-                  <Circle className="w-4 h-4 text-slate-500 hover:text-cyan-400" />
+                  <Circle className="h-4 w-4 text-fg-muted hover:text-accent" />
                 )}
               </span>
 
-              <div className="space-y-0.5 text-xs font-sans leading-relaxed">
-                <span className={isDone ? 'line-through text-slate-400' : 'text-slate-200'}>
+              <div className="space-y-0.5 text-xs leading-relaxed">
+                <span className={isDone ? 'line-through text-fg-muted' : 'text-fg-primary'}>
                   {step}
                 </span>
-                <div className="text-[10px] font-mono text-slate-500">
+                <div className="font-mono text-[10px] text-fg-muted">
                   Step #{idx + 1} •{' '}
                   {isSaving
                     ? 'Saving...'

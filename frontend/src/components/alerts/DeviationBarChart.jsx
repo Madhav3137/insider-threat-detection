@@ -5,101 +5,140 @@ import {
   Bar,
   XAxis,
   YAxis,
+  CartesianGrid,
   Tooltip,
   Legend,
-  CartesianGrid,
 } from 'recharts';
+import { useTheme } from '../../context/useTheme';
 
-function CustomTooltip({ active, payload, label }) {
-  if (active && payload && payload.length) {
-    const observed = payload.find((p) => p.dataKey === 'observed')?.value;
-    const baseline = payload.find((p) => p.dataKey === 'baseline')?.value;
-    const zScore = payload[0]?.payload?.zScore;
-
-    return (
-      <div className="bg-slate-900 border border-slate-700 p-2.5 rounded-lg shadow-xl text-xs font-mono">
-        <p className="text-cyan-400 font-bold mb-1">{label}</p>
-        <div className="space-y-0.5">
-          <p className="text-slate-300">
-            Observed Value: <span className="font-bold text-white">{observed}</span>
-          </p>
-          <p className="text-slate-400">
-            Baseline Mean: <span className="font-bold text-slate-300">{baseline}</span>
-          </p>
-          {zScore !== undefined && (
-            <p className="text-orange-400 font-semibold mt-1">
-              Statistical Deviation: +{Number(zScore).toFixed(2)}σ
-            </p>
-          )}
-        </div>
-      </div>
-    );
-  }
-  return null;
-}
-
-export default function DeviationBarChart({ deviations = [] }) {
-  if (!deviations || deviations.length === 0) {
-    return (
-      <div className="h-60 flex items-center justify-center text-xs text-slate-500 font-mono">
-        No behavioral deviations available for visualization.
-      </div>
-    );
-  }
-
-  // Format data for horizontal comparison
-  const chartData = deviations.slice(0, 6).map((d) => ({
-    featureName: d.feature.replace(/_/g, ' '),
-    observed: Number(d.value) || 0,
-    baseline: Number(d.baseline_mean) || 0,
-    zScore: Number(d.z_score) || 0,
-  }));
+function ChartTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  const item = payload[0]?.payload;
+  const zScore = item?.zScore ?? 0;
 
   return (
-    <div className="w-full h-64">
+    <div
+      className="rounded-[var(--radius-md)] border border-border-strong bg-surface-elevated px-3 py-2 text-xs"
+      style={{ boxShadow: 'var(--shadow-popover)' }}
+    >
+      <p className="font-semibold text-fg-primary mb-1">{label}</p>
+      <div className="space-y-0.5 tabular-nums">
+        {payload.map((entry) => (
+          <div key={entry.dataKey} className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1.5 text-fg-secondary">
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: entry.color }}
+              />
+              {entry.name}
+            </span>
+            <span className="font-mono font-medium text-fg-primary">
+              {Number(entry.value ?? 0).toFixed(2)}
+            </span>
+          </div>
+        ))}
+        <div className="flex items-center justify-between gap-4 pt-1 mt-1 border-t border-border-subtle">
+          <span className="text-fg-muted">Z-Score</span>
+          <span
+            className="font-mono font-semibold"
+            style={{
+              color:
+                Math.abs(zScore) >= 3
+                  ? 'var(--status-critical)'
+                  : Math.abs(zScore) >= 2
+                  ? 'var(--status-high)'
+                  : 'var(--status-info)',
+            }}
+          >
+            {zScore >= 0 ? `+${zScore.toFixed(2)}` : zScore.toFixed(2)}σ
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DeviationBarChart({ deviations = [] }) {
+  const { isDark } = useTheme();
+
+  if (!deviations || !deviations.length) {
+    return (
+      <div className="flex h-64 items-center justify-center rounded-[var(--radius-md)] border border-dashed border-border-subtle text-xs text-fg-muted">
+        No feature deviation telemetry available for this alert.
+      </div>
+    );
+  }
+
+  const chartData = deviations.slice(0, 6).map((d) => ({
+    feature: (d.feature || d.feature_name || 'metric')
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase()),
+    observed: Number((d.value ?? d.observed_value ?? 0).toFixed(2)),
+    baseline: Number((d.baseline_mean ?? 0).toFixed(2)),
+    zScore: Number((d.z_score ?? 0).toFixed(2)),
+  }));
+
+  const gridStroke = isDark ? '#263642' : '#DCE5EA';
+  const tickColor = isDark ? '#9AAAB5' : '#536671';
+  const observedFill = isDark ? '#20B8A6' : '#087F75';
+  const baselineFill = isDark ? '#4F6270' : '#94A3B8';
+
+  return (
+    <div className="h-64 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
           data={chartData}
           layout="vertical"
-          margin={{ top: 5, right: 30, left: 60, bottom: 5 }}
+          margin={{ top: 6, right: 20, left: 10, bottom: 6 }}
+          barCategoryGap="24%"
         >
-          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
           <XAxis
             type="number"
-            stroke="#64748b"
-            tick={{ fill: '#64748b', fontSize: 10, fontFamily: 'monospace' }}
+            tick={{ fill: tickColor, fontSize: 11, fontFamily: 'var(--font-geist-mono)' }}
+            axisLine={{ stroke: gridStroke }}
             tickLine={false}
           />
           <YAxis
+            dataKey="feature"
             type="category"
-            dataKey="featureName"
-            stroke="#94a3b8"
-            tick={{ fill: '#94a3b8', fontSize: 10, fontFamily: 'monospace' }}
+            width={136}
+            tick={{ fill: tickColor, fontSize: 11, fontFamily: 'var(--font-geist-sans)' }}
+            axisLine={{ stroke: gridStroke }}
             tickLine={false}
-            width={120}
           />
-          <Tooltip content={<CustomTooltip />} />
+          <Tooltip
+            content={<ChartTooltip />}
+            cursor={{ fill: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.04)' }}
+          />
           <Legend
-            verticalAlign="top"
-            height={30}
-            formatter={(value) => (
-              <span className="text-xs font-mono text-slate-400">{value}</span>
-            )}
+            wrapperStyle={{
+              fontSize: 11,
+              color: tickColor,
+              paddingTop: 6,
+              fontFamily: 'var(--font-geist-sans)',
+            }}
+            iconType="square"
+            iconSize={8}
           />
           <Bar
             dataKey="observed"
-            fill="#06b6d4"
-            name="Observed Daily Count"
+            name="Observed Value"
+            fill={observedFill}
             radius={[0, 4, 4, 0]}
+            maxBarSize={14}
           />
           <Bar
             dataKey="baseline"
-            fill="#475569"
-            name="Population Baseline Mean"
+            name="Population Mean"
+            fill={baselineFill}
             radius={[0, 4, 4, 0]}
+            maxBarSize={14}
           />
         </BarChart>
       </ResponsiveContainer>
     </div>
   );
 }
+
+export default DeviationBarChart;

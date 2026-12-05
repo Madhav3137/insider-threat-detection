@@ -118,6 +118,47 @@ class UserAnalyticsService:
             logger.warning("Error loading user-days for %s from CSV: %s", user_id, e)
             return pd.DataFrame()
 
+    @staticmethod
+    def _extract_deviation_z(item: Any) -> float:
+        """Safely extracts a finite absolute z-score from a deviation or alert record."""
+        if not isinstance(item, dict):
+            return 0.0
+        for key in ("z_score", "std_deviation"):
+            raw_val = item.get(key)
+            if raw_val is not None:
+                try:
+                    z = abs(float(raw_val))
+                    if math.isfinite(z):
+                        return z
+                except (TypeError, ValueError):
+                    pass
+        if "1000%" in str(item.get("description", "")):
+            return 5.0
+        return 0.0
+
+    @classmethod
+    def compute_max_deviation_z(
+        cls,
+        alerts: Optional[List[Dict[str, Any]]] = None,
+        deviations: Optional[List[Dict[str, Any]]] = None,
+    ) -> float:
+        """Evaluates the strongest valid deviation evidence across alerts and current observations."""
+        max_z = 0.0
+        if deviations:
+            for d in deviations:
+                z = cls._extract_deviation_z(d)
+                if z > max_z:
+                    max_z = z
+        if alerts:
+            for a in alerts:
+                if not isinstance(a, dict):
+                    continue
+                for d in (a.get("behavioral_deviations") or []):
+                    z = cls._extract_deviation_z(d)
+                    if z > max_z:
+                        max_z = z
+        return max_z
+
     def calculate_risk_score(
         self,
         alerts: List[Dict[str, Any]],
@@ -168,22 +209,8 @@ class UserAnalyticsService:
         freq_comp = min(25.0, len(alerts) * 5.0)
 
         # 4. Deviation Magnitude Component (Max 15 points)
-        # Evaluates statistical extremity of behavioral shifts
-        max_z = 0.0
-        if deviations:
-            for d in deviations:
-                z = abs(float(d.get("z_score", 0.0)))
-                if z > max_z:
-                    max_z = z
-        elif alerts:
-            # Fallback to deviations stored inside alerts
-            for a in alerts:
-                for d in a.get("behavioral_deviations", []):
-                    z = abs(float(d.get("z_score", 0.0)))
-                    if z > max_z:
-                        max_z = z
-                    elif "1000%" in str(d.get("description", "")):
-                        max_z = max(max_z, 5.0)
+        # Evaluates the strongest valid statistical shift across alerts and current observations
+        max_z = self.compute_max_deviation_z(alerts=alerts, deviations=deviations)
 
         if max_z > 0:
             dev_comp = min(15.0, max_z * 2.5)
@@ -258,10 +285,15 @@ class UserAnalyticsService:
                     uid = doc["_id"]
                     is_sim = bool(doc.get("is_simulated") or "SIMULATOR" in doc.get("sources", []))
                     
-                    # Fetch sample alerts to calculate realistic risk score
-                    user_alerts_cursor = db_manager.db["anomaly_alerts"].find({"user_id": uid})
-                    sample_alerts = await user_alerts_cursor.to_list(20)
-                    risk_score, r_level, _ = self.calculate_risk_score(sample_alerts)
+                    # Fetch alert history consistently (newest first, up to 100) matching get_user_profile
+                    user_alerts_cursor = db_manager.db["anomaly_alerts"].find({"user_id": uid}).sort("date", -1)
+                    sample_alerts = await user_alerts_cursor.to_list(100)
+                    # Only query feature deviations when alert deviations haven't already saturated the 15-pt cap
+                    deviations = None
+                    if sample_alerts and self.compute_max_deviation_z(alerts=sample_alerts) < 6.0:
+                        dev_res = await self.get_user_feature_deviations(uid)
+                        deviations = dev_res.get("deviations", [])
+                    risk_score, r_level, _ = self.calculate_risk_score(sample_alerts, deviations)
 
                     if doc["critical_alerts"] > 0:
                         highest_sev = "CRITICAL"
@@ -445,6 +477,7 @@ class UserAnalyticsService:
         last_activity = None
         latest_anomaly = None
         latest_score = None
+        peak_score = None
 
         if not user_df.empty:
             first_observed = str(user_df["date"].iloc[0])
@@ -454,6 +487,18 @@ class UserAnalyticsService:
             latest_alert = user_alerts[0]
             latest_anomaly = latest_alert.get("date")
             latest_score = latest_alert.get("anomaly_score")
+            valid_scores = []
+            for a in user_alerts:
+                raw_score = a.get("anomaly_score")
+                if raw_score is not None:
+                    try:
+                        val = float(raw_score)
+                        if math.isfinite(val):
+                            valid_scores.append(val)
+                    except (TypeError, ValueError):
+                        pass
+            if valid_scores:
+                peak_score = round(max(valid_scores), 2)
             if not last_activity or (latest_anomaly and latest_anomaly > last_activity):
                 last_activity = latest_anomaly
             if not first_observed:
@@ -492,6 +537,7 @@ class UserAnalyticsService:
             "last_activity": last_activity,
             "latest_anomaly": latest_anomaly,
             "is_simulated": is_simulated,
+            "peak_anomaly_score": peak_score,
             "latest_anomaly_score": latest_score,
             "risk_components": components,
             "top_behavioral_indicators": top_indicators,

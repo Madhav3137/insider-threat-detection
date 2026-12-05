@@ -1,424 +1,547 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
+  Briefcase,
+  User,
   Calendar,
   Cpu,
   Activity,
+  ExternalLink,
   CheckCircle2,
-  Layers,
-  FolderKanban,
   AlertTriangle,
 } from 'lucide-react';
-import { getAlert, updateAlertStatus, explainAlert, createCaseFromAlert } from '../services/api';
+import {
+  getAlert,
+  updateAlertStatus,
+  explainAlert,
+  createCaseFromAlert,
+} from '../services/api';
+import { useAuth } from '../context/useAuth';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Card, CardHeader, CardBody } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
+import { Select } from '../components/ui/Input';
+import { Toast } from '../components/ui/Toast';
+import {
+  TableContainer,
+  Table,
+  TableHead,
+  TableHeaderCell,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '../components/ui/Table';
 import SeverityBadge from '../components/common/SeverityBadge';
 import StatusBadge from '../components/common/StatusBadge';
 import AnomalyScoreGauge from '../components/common/AnomalyScoreGauge';
+import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
+import ErrorAlert from '../components/common/ErrorAlert';
 import DeviationBarChart from '../components/alerts/DeviationBarChart';
 import AIIncidentBriefCard from '../components/alerts/AIIncidentBriefCard';
-import ErrorAlert from '../components/common/ErrorAlert';
-import { LoadingSpinner } from '../components/common/LoadingSkeleton';
-import { useAuth } from '../context/useAuth';
 
-export default function AlertDetailPage() {
-  const { id } = useParams();
+const STATUS_OPTIONS = [
+  { value: 'OPEN', label: 'OPEN' },
+  { value: 'INVESTIGATING', label: 'INVESTIGATING' },
+  { value: 'RESOLVED', label: 'RESOLVED' },
+  { value: 'FALSE_POSITIVE', label: 'FALSE POSITIVE' },
+];
+
+export function AlertDetailPage() {
+  const { alertId, id } = useParams();
+  const resolvedAlertId = (alertId || id || '').trim();
   const navigate = useNavigate();
-  const { isAnalyst, isViewer } = useAuth();
+  const { isViewer } = useAuth();
+
   const [alert, setAlert] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Status updating state
   const [updatingStatus, setUpdatingStatus] = useState(false);
-  const [statusMessage, setStatusMessage] = useState(null);
-
-  // Case escalation state
-  const [creatingCase, setCreatingCase] = useState(false);
-  const [caseError, setCaseError] = useState(null);
-  const [linkedCaseId, setLinkedCaseId] = useState(null);
-
-  // AI Brief generation state
   const [generatingBrief, setGeneratingBrief] = useState(false);
-  const [briefSource, setBriefSource] = useState('fallback');
+  const [briefSource, setBriefSource] = useState('cached');
   const [briefError, setBriefError] = useState(null);
 
-  const fetchAlertDetail = useCallback(async () => {
+  const [creatingCase, setCreatingCase] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const loadAlert = useCallback(async () => {
+    if (!resolvedAlertId || resolvedAlertId === 'undefined' || resolvedAlertId === 'null') {
+      setAlert(null);
+      setError('Alert identifier is missing or invalid.');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
     try {
-      setLoading(true);
-      setError(null);
-      const data = await getAlert(id);
+      const data = await getAlert(resolvedAlertId);
       setAlert(data);
-      if (data.case_id) {
-        setLinkedCaseId(data.case_id);
-      }
       if (data.incident_brief) {
         setBriefSource('cached');
       }
     } catch (err) {
-      setError(err.message);
+      setAlert(null);
+      setError(err.message || `Failed to load alert ${resolvedAlertId}.`);
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [resolvedAlertId]);
 
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) fetchAlertDetail();
+      if (!cancelled) loadAlert();
     });
     return () => {
       cancelled = true;
     };
-  }, [fetchAlertDetail]);
-
-  const handleCreateCase = async () => {
-    try {
-      setCreatingCase(true);
-      setCaseError(null);
-      const newCase = await createCaseFromAlert(id);
-      setLinkedCaseId(newCase.case_id);
-      navigate(`/cases/${newCase.case_id}`);
-    } catch (err) {
-      const match = err.message && err.message.match(/(CASE-\d{8}-\d{4})/);
-      if (match) {
-        setLinkedCaseId(match[1]);
-        setCaseError(`Alert is already part of an active case: ${match[1]}`);
-      } else {
-        setCaseError(err.message);
-      }
-    } finally {
-      setCreatingCase(false);
-    }
-  };
+  }, [loadAlert]);
 
   const handleStatusChange = async (newStatus) => {
+    if (!alert || newStatus === alert.status) return;
+    setUpdatingStatus(true);
     try {
-      setUpdatingStatus(true);
-      setStatusMessage(null);
-      const updated = await updateAlertStatus(id, newStatus);
-      setAlert(updated);
-      setStatusMessage(`Alert status successfully transitioned to ${newStatus}.`);
-      setTimeout(() => setStatusMessage(null), 4000);
+      const updated = await updateAlertStatus(alert.alert_id, newStatus);
+      setAlert((prev) => ({ ...prev, ...updated }));
+      setToast({
+        variant: 'success',
+        title: 'Status Updated',
+        message: `Alert ${alert.alert_id} transitioned to ${newStatus}.`,
+      });
     } catch (err) {
-      setError(`Status update failed: ${err.message}`);
+      setToast({
+        variant: 'error',
+        title: 'Status Update Failed',
+        message: err.message || 'Could not update alert status.',
+      });
     } finally {
       setUpdatingStatus(false);
     }
   };
 
-  const handleGenerateBrief = async (regenerate = false) => {
-    if (generatingBrief) return;
+  const handleExplain = async (regenerate = false) => {
+    if (!alert) return;
+    setGeneratingBrief(true);
+    setBriefError(null);
     try {
-      setGeneratingBrief(true);
-      setBriefError(null);
-      const response = await explainAlert(id, regenerate);
-      if (response?.success && response?.incident_brief) {
+      const res = await explainAlert(alert.alert_id, regenerate);
+      if (res.incident_brief) {
         setAlert((prev) => ({
           ...prev,
-          incident_brief: response.incident_brief,
+          incident_brief: res.incident_brief,
         }));
-        const allowedSources = ['gemini', 'fallback', 'cached'];
-        setBriefSource(
-          allowedSources.includes(response.source) ? response.source : 'fallback'
-        );
+        setBriefSource(res.source || (regenerate ? 'gemini' : 'cached'));
+      }
+      if (res.error) {
+        setBriefError(res.error);
       }
     } catch (err) {
-      setBriefError(`AI reasoning error: ${err.message}`);
+      setBriefError(err.message || 'Failed to generate AI incident brief.');
     } finally {
       setGeneratingBrief(false);
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner text="Retrieving telemetry & behavioral vectors..." size="lg" />;
-  }
+  const handleEscalateToCase = async () => {
+    if (!alert) return;
+    if (alert.case_id) {
+      navigate(`/cases/${alert.case_id}`);
+      return;
+    }
 
-  if (error && !alert) {
+    setCreatingCase(true);
+    try {
+      const createdCase = await createCaseFromAlert(alert.alert_id);
+      setAlert((prev) => ({
+        ...prev,
+        case_id: createdCase.case_id,
+        status: prev.status === 'OPEN' ? 'INVESTIGATING' : prev.status,
+      }));
+      navigate(`/cases/${createdCase.case_id}`);
+    } catch (err) {
+      const msg = err.message || 'Failed to escalate alert into a case.';
+      const existingMatch = msg.match(/(CASE-\d{8}-\d{4})/);
+      if (existingMatch) {
+        setAlert((prev) => ({ ...prev, case_id: existingMatch[1] }));
+        navigate(`/cases/${existingMatch[1]}`);
+        return;
+      }
+      setToast({
+        variant: 'error',
+        title: 'Escalation Failed',
+        message: msg,
+      });
+    } finally {
+      setCreatingCase(false);
+    }
+  };
+
+  if (loading) {
     return (
-      <div className="space-y-4">
-        <Link
-          to="/alerts"
-          className="inline-flex items-center gap-1.5 text-xs font-mono text-cyan-400 hover:text-cyan-300"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Alerts Queue</span>
-        </Link>
-        <ErrorAlert title="Alert Retrieval Error" message={error} onRetry={fetchAlertDetail} />
+      <div className="space-y-6">
+        <PageHeader
+          title="Alert Investigation"
+          breadcrumbs={[
+            { label: 'Operations', to: '/' },
+            { label: 'Alerts', to: '/alerts' },
+            { label: resolvedAlertId || 'Unknown' },
+          ]}
+        />
+        <LoadingSkeleton count={6} />
       </div>
     );
   }
 
+  if (error || !alert) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Alert Investigation"
+          breadcrumbs={[
+            { label: 'Operations', to: '/' },
+            { label: 'Alerts', to: '/alerts' },
+            { label: resolvedAlertId || 'Unknown' },
+          ]}
+          actions={
+            <Button variant="secondary" size="sm" icon={ArrowLeft} onClick={() => navigate('/alerts')}>
+              Back to Alerts
+            </Button>
+          }
+        />
+        <ErrorAlert message={error || 'Alert record could not be located.'} onRetry={loadAlert} />
+      </div>
+    );
+  }
+
+  const deviations = alert.behavioral_deviations || [];
+  const featureEntries = Object.entries(alert.features || {});
+  const isModelAnomaly =
+    alert.is_anomaly !== false && alert.alert_type !== 'INFORMATIONAL_OBSERVATION';
+
   return (
     <div className="space-y-6">
-      {/* Top Navigation & Status Feedback */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <Link
-          to="/alerts"
-          className="inline-flex items-center gap-2 text-xs font-mono text-slate-400 hover:text-slate-200 transition-colors w-fit"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Return to Threat Queue</span>
-        </Link>
+      {toast && (
+        <Toast
+          floating
+          variant={toast.variant}
+          title={toast.title}
+          message={toast.message}
+          onDismiss={() => setToast(null)}
+        />
+      )}
 
-        {statusMessage && (
-          <div className="flex items-center gap-2 px-3 py-1 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 text-xs font-mono animate-fade-in">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{statusMessage}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Main Alert Banner */}
-      <div className="p-6 rounded-xl border border-slate-800 bg-[#0d121f] shadow-xl">
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-center">
-          {/* User & Telemetry Identifiers */}
-          <div className="lg:col-span-2 space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-2xl font-black font-mono text-slate-100 tracking-tight">
-                User {alert.user_id}
-              </span>
-              <SeverityBadge severity={alert.severity} />
-              <StatusBadge status={alert.status} />
-              {alert.is_anomaly === false || alert.alert_type === 'INFORMATIONAL_OBSERVATION' ? (
-                <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 text-[10px] font-mono font-bold uppercase">
-                  Informational Observation
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-800 text-cyan-300 text-[10px] font-mono font-bold uppercase">
-                  Model Anomaly
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-slate-400">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                <span>Date: <strong className="text-slate-200">{alert.date}</strong></span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-slate-500" />
-                <span>Model: <strong className="text-slate-200">{alert.model_version}</strong></span>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-400 leading-relaxed font-mono pt-1">
-              {alert.is_anomaly === false || alert.alert_type === 'INFORMATIONAL_OBSERVATION'
-                ? 'Elevated behavioral score observation recorded below the Isolation Forest anomaly threshold (not flagged as a model anomaly).'
-                : 'Multi-vector anomaly detected by unsupervised Isolation Forest decision trees.'}
-            </p>
-          </div>
-
-          {/* Anomaly Gauge */}
-          <div className="lg:col-span-1">
-            <AnomalyScoreGauge score={alert.anomaly_score} size="lg" />
-          </div>
-
-          {/* Status Mutation Controls */}
-          <div className="lg:col-span-1 p-4 rounded-lg bg-slate-900/60 border border-slate-800 space-y-2">
-            <label className="text-[11px] font-mono text-slate-400 uppercase tracking-wider block">
-              Investigative Status
-            </label>
-            <select
-              value={alert.status}
-              disabled={updatingStatus || isViewer}
-              onChange={(e) => handleStatusChange(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg bg-slate-850 border border-slate-750 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500 cursor-pointer disabled:opacity-50"
-            >
-              <option value="OPEN">OPEN (Pending Review)</option>
-              <option value="INVESTIGATING">INVESTIGATING (Under Triage)</option>
-              <option value="RESOLVED">RESOLVED (Remediated)</option>
-              <option value="FALSE_POSITIVE">FALSE POSITIVE (Dismissed)</option>
-            </select>
-            <div className="text-[10px] text-slate-500 font-mono">
-              {isViewer
-                ? 'Read-only access: Analyst or Admin permissions required to modify status.'
-                : 'Status changes persist directly to MongoDB.'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Case Incident Escalation Banner */}
-      <div className="p-4 rounded-xl border border-slate-800 bg-[#0d121f] shadow-md">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-cyan-950/60 border border-cyan-800/80 flex items-center justify-center text-cyan-400">
-              <FolderKanban className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-slate-200 font-mono flex items-center gap-2">
-                <span>SOC Incident Case Management</span>
-                {linkedCaseId && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-950 text-cyan-300 border border-cyan-800">
-                    {linkedCaseId}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-400 font-mono">
-                {linkedCaseId
-                  ? 'This alert is formally associated with an active investigation case dossier.'
-                  : 'Escalate this anomaly alert to create an official investigation dossier with analyst assignment and audit timeline.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 self-end sm:self-center">
-            {linkedCaseId ? (
-              <Link
-                to={`/cases/${linkedCaseId}`}
-                className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-slate-950 text-xs font-bold font-mono inline-flex items-center gap-2 transition-colors shadow-lg shadow-cyan-950/40"
-              >
-                <FolderKanban className="w-4 h-4" />
-                <span>Open Incident Dossier</span>
-              </Link>
-            ) : isAnalyst ? (
-              <button
-                type="button"
-                onClick={handleCreateCase}
-                disabled={creatingCase}
-                className="px-4 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 hover:text-cyan-200 text-xs font-bold font-mono inline-flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <FolderKanban className="w-4 h-4" />
-                <span>{creatingCase ? 'Creating Case...' : 'Escalate to Incident Case'}</span>
-              </button>
+      <PageHeader
+        title={alert.alert_id}
+        subtitle={`Behavioral anomaly dossier for employee ${alert.user_id} observed on ${alert.date}`}
+        breadcrumbs={[
+          { label: 'Operations', to: '/' },
+          { label: 'Alerts', to: '/alerts' },
+          { label: alert.alert_id },
+        ]}
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <SeverityBadge severity={alert.severity} />
+            <StatusBadge status={alert.status} />
+            {isModelAnomaly ? (
+              <Badge variant="teal" size="sm">
+                <Cpu className="h-3 w-3" />
+                Isolation Forest Anomaly
+              </Badge>
             ) : (
-              <span className="text-[11px] text-slate-500 font-mono">
-                Analyst role required to escalate
-              </span>
+              <Badge variant="neutral" size="sm">
+                Informational Observation
+              </Badge>
             )}
           </div>
-        </div>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={ArrowLeft}
+              onClick={() => navigate('/alerts')}
+            >
+              Alerts
+            </Button>
 
-        {caseError && (
-          <div className="mt-3 p-3 rounded bg-amber-950/40 border border-amber-800/60 flex items-center justify-between text-xs font-mono text-amber-300">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-              <span>{caseError}</span>
-            </div>
-            {linkedCaseId && (
-              <Link
-                to={`/cases/${linkedCaseId}`}
-                className="ml-4 underline text-cyan-400 hover:text-cyan-300 whitespace-nowrap"
+            {!isViewer && (
+              <div className="w-44">
+                <Select
+                  aria-label="Update Alert Status"
+                  value={alert.status}
+                  disabled={updatingStatus}
+                  onChange={(e) => handleStatusChange(e.target.value)}
+                >
+                  {STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
+            {alert.case_id ? (
+              <Button
+                variant="outline"
+                size="sm"
+                icon={ExternalLink}
+                onClick={() => navigate(`/cases/${alert.case_id}`)}
               >
-                View Existing Case &rarr;
-              </Link>
+                View Case {alert.case_id}
+              </Button>
+            ) : (
+              !isViewer && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={Briefcase}
+                  loading={creatingCase}
+                  onClick={handleEscalateToCase}
+                >
+                  Escalate to Case
+                </Button>
+              )
             )}
           </div>
-        )}
-      </div>
+        }
+      />
 
-      {/* Grid: Behavioral Deviations Table + Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left: Why Was This Flagged? Table */}
-        <div className="p-5 rounded-xl border border-slate-800 bg-[#0d121f] shadow-lg space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-slate-100 font-mono uppercase tracking-wide flex items-center gap-2">
-                <Activity className="w-4 h-4 text-cyan-400" />
-                <span>Why Was This Flagged?</span>
-              </h2>
-              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                Observed feature counts vs. training population baselines
-              </p>
-            </div>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-800 text-cyan-300">
-              Statistical Z-Score
+      {alert.case_id && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--accent-border)] bg-[var(--accent-tint)] px-4 py-3 text-xs">
+          <div className="flex items-center gap-2.5 text-fg-primary">
+            <CheckCircle2 className="h-4 w-4 text-accent shrink-0" />
+            <span>
+              Escalated to incident case{' '}
+              <Link
+                to={`/cases/${alert.case_id}`}
+                className="font-mono font-semibold text-accent hover:underline"
+              >
+                {alert.case_id}
+              </Link>
+              . Track investigator assignments, RAG playbooks, and audit steps in Case Management.
             </span>
           </div>
-
-          <div className="overflow-x-auto rounded-lg border border-slate-800">
-            <table className="w-full text-left text-xs font-mono">
-              <thead className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-[11px] border-b border-slate-800">
-                <tr>
-                  <th className="py-2.5 px-3">Behavioral Metric</th>
-                  <th className="py-2.5 px-3">Observed</th>
-                  <th className="py-2.5 px-3">Baseline</th>
-                  <th className="py-2.5 px-3 text-right">Deviation</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-850">
-                {alert.behavioral_deviations?.map((dev, idx) => {
-                  const z = Number(dev.z_score);
-                  const isHigh = Math.abs(z) >= 5.0;
-                  return (
-                    <tr key={idx} className="hover:bg-slate-850/40">
-                      <td className="py-2.5 px-3 font-semibold text-slate-200">
-                        {dev.feature.replace(/_/g, ' ')}
-                      </td>
-                      <td className="py-2.5 px-3 text-cyan-400 font-bold">
-                        {dev.value}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-400">
-                        {dev.baseline_mean ?? 'N/A'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
-                            isHigh
-                              ? 'bg-red-950/80 text-red-300 border border-red-800/80'
-                              : 'bg-orange-950/80 text-orange-300 border border-orange-800/80'
-                          }`}
-                        >
-                          +{z.toFixed(2)}σ
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Link
+            to={`/cases/${alert.case_id}`}
+            className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+          >
+            Open Case Dossier
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Link>
         </div>
+      )}
 
-        {/* Right: Deviation Comparison Chart */}
-        <div className="p-5 rounded-xl border border-slate-800 bg-[#0d121f] shadow-lg space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-slate-100 font-mono uppercase tracking-wide flex items-center gap-2">
-                <Layers className="w-4 h-4 text-purple-400" />
-                <span>Behavioral Profile Comparison</span>
-              </h2>
-              <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                Observed daily activity versus normal user population mean
-              </p>
-            </div>
-          </div>
-          <DeviationBarChart deviations={alert.behavioral_deviations} />
+      {!isModelAnomaly && (
+        <div className="flex items-start gap-2.5 rounded-[var(--radius-lg)] border border-[var(--status-info-border)] bg-[var(--status-info-bg)] px-4 py-3 text-xs text-[var(--status-info)]">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>
+            This record was logged as an elevated informational observation rather than a hard Isolation Forest outlier.
+          </span>
         </div>
+      )}
+
+      {/* Summary Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <Card>
+          <CardHeader title="Anomaly Risk Index" subtitle="Normalized Isolation Forest score" />
+          <CardBody className="flex items-center justify-center py-6">
+            <AnomalyScoreGauge score={alert.anomaly_score} size="lg" />
+          </CardBody>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title="Telemetry & Subject Metadata"
+            subtitle="Ingestion origin and model versioning details"
+          />
+          <CardBody>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3.5">
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  <User className="h-3.5 w-3.5 text-accent" />
+                  Subject User
+                </dt>
+                <dd className="mt-1.5">
+                  <Link
+                    to={`/users/${alert.user_id}`}
+                    className="font-mono text-sm font-semibold text-accent hover:underline"
+                  >
+                    {alert.user_id}
+                  </Link>
+                </dd>
+              </div>
+
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3.5">
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  <Calendar className="h-3.5 w-3.5 text-accent" />
+                  Observation Date
+                </dt>
+                <dd className="mt-1.5 font-mono text-sm font-semibold text-fg-primary tabular-nums">
+                  {alert.date}
+                </dd>
+              </div>
+
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3.5">
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  <Cpu className="h-3.5 w-3.5 text-accent" />
+                  Model Version
+                </dt>
+                <dd className="mt-1.5 font-mono text-sm font-semibold text-fg-primary">
+                  {alert.model_version || 'v1.0-primary-20feat'}
+                </dd>
+              </div>
+
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3.5">
+                <dt className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  Telemetry Source
+                </dt>
+                <dd className="mt-1.5 font-mono text-xs font-medium text-fg-primary">
+                  {alert.source || (alert.is_simulated ? 'SIMULATOR' : 'CERT_INGESTION')}
+                </dd>
+              </div>
+
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3.5">
+                <dt className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  Entity Classification
+                </dt>
+                <dd className="mt-1.5 font-mono text-xs font-medium text-fg-primary">
+                  {alert.user_type || (alert.is_simulated ? 'SIMULATED' : 'CERT')}
+                </dd>
+              </div>
+
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3.5">
+                <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  <Activity className="h-3.5 w-3.5 text-accent" />
+                  Top Signals
+                </dt>
+                <dd className="mt-1.5 font-mono text-sm font-semibold text-fg-primary tabular-nums">
+                  {deviations.length} Deviating Features
+                </dd>
+              </div>
+            </dl>
+          </CardBody>
+        </Card>
       </div>
 
-      {/* AI Investigation Section */}
+      {/* AI Incident Brief */}
       <AIIncidentBriefCard
         brief={alert.incident_brief}
         source={briefSource}
         generating={generatingBrief}
-        canGenerate={isAnalyst}
+        canGenerate={!isViewer}
         error={briefError}
-        onGenerate={isAnalyst ? () => handleGenerateBrief(false) : undefined}
-        onRegenerate={isAnalyst ? () => handleGenerateBrief(true) : undefined}
+        onGenerate={() => handleExplain(false)}
+        onRegenerate={() => handleExplain(true)}
       />
 
-      {/* Complete Feature Telemetry Breakdown */}
-      {alert.features && Object.keys(alert.features).length > 0 && (
-        <div className="p-5 rounded-xl border border-slate-800 bg-[#0d121f] shadow-lg space-y-3">
-          <h3 className="text-xs font-bold text-slate-300 font-mono uppercase tracking-wider">
-            Engineered Feature Vectors (20 Primary Behavioral Attributes)
-          </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
-            {Object.entries(alert.features).map(([key, val]) => (
-              <div
-                key={key}
-                className="p-2.5 rounded bg-slate-900/60 border border-slate-800 font-mono text-[11px]"
-              >
-                <div className="text-slate-500 truncate text-[10px]">
-                  {key.replace(/_/g, ' ')}
-                </div>
-                <div className="text-slate-200 font-bold mt-0.5">{val}</div>
+      {/* Deviations Chart + Table */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <Card>
+          <CardHeader
+            title="Behavioral Baseline Deviations"
+            subtitle="Observed feature magnitude compared against population baseline mean"
+          />
+          <CardBody>
+            <DeviationBarChart deviations={deviations} />
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Z-Score Variance Breakdown"
+            subtitle="Statistical distance from normal employee activity"
+          />
+          <CardBody className="p-0">
+            {deviations.length ? (
+              <TableContainer className="border-0 rounded-none">
+                <Table>
+                  <TableHead>
+                    <tr>
+                      <TableHeaderCell>Feature</TableHeaderCell>
+                      <TableHeaderCell align="right">Observed</TableHeaderCell>
+                      <TableHeaderCell align="right">Baseline</TableHeaderCell>
+                      <TableHeaderCell align="right">Z-Score</TableHeaderCell>
+                    </tr>
+                  </TableHead>
+                  <TableBody>
+                    {deviations.map((dev, idx) => {
+                      const z = Number(dev.z_score ?? 0);
+                      const zVariant =
+                        Math.abs(z) >= 3
+                          ? 'critical'
+                          : Math.abs(z) >= 2
+                          ? 'high'
+                          : 'medium';
+                      return (
+                        <TableRow key={`${dev.feature}-${idx}`}>
+                          <TableCell mono className="text-xs text-fg-primary">
+                            {dev.feature || dev.feature_name}
+                          </TableCell>
+                          <TableCell align="right" mono className="text-xs font-semibold tabular-nums">
+                            {Number(dev.value ?? dev.observed_value ?? 0).toFixed(2)}
+                          </TableCell>
+                          <TableCell align="right" mono className="text-xs text-fg-secondary tabular-nums">
+                            {dev.baseline_mean != null
+                              ? Number(dev.baseline_mean).toFixed(2)
+                              : '—'}
+                          </TableCell>
+                          <TableCell align="right">
+                            <Badge variant={zVariant} mono size="sm">
+                              {z >= 0 ? `+${z.toFixed(2)}` : z.toFixed(2)}σ
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            ) : (
+              <div className="p-6 text-center text-xs text-fg-muted">
+                No statistical deviation items recorded.
               </div>
-            ))}
-          </div>
-        </div>
+            )}
+          </CardBody>
+        </Card>
+      </div>
+
+      {/* Full Feature Vector */}
+      {featureEntries.length > 0 && (
+        <Card>
+          <CardHeader
+            title="20-Feature Daily Behavioral Vector"
+            subtitle="Complete standardized telemetry snapshot ingested for Isolation Forest scoring"
+          />
+          <CardBody>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {featureEntries.map(([key, val]) => (
+                <div
+                  key={key}
+                  className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-3 py-2.5"
+                >
+                  <p className="truncate font-mono text-[11px] text-fg-muted" title={key}>
+                    {key}
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-fg-primary tabular-nums">
+                    {typeof val === 'number'
+                      ? Number.isInteger(val)
+                        ? val
+                        : val.toFixed(2)
+                      : String(val ?? '—')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
       )}
     </div>
   );
 }
+
+export default AlertDetailPage;

@@ -8,12 +8,12 @@ export default function EmptyState({
   icon: Icon = ShieldCheck,
 }) {
   return (
-    <div className="flex flex-col items-center justify-center p-12 text-center rounded-xl border border-dashed border-slate-800 bg-slate-900/30">
-      <div className="w-12 h-12 rounded-full bg-slate-800/80 flex items-center justify-center text-cyan-400 mb-3 border border-slate-700">
-        <Icon className="w-6 h-6" />
+    <div className="flex flex-col items-center justify-center p-12 text-center rounded-[var(--radius-lg)] border border-dashed border-border-strong bg-surface-secondary/40">
+      <div className="w-11 h-11 rounded-[var(--radius-md)] bg-surface border border-border-subtle flex items-center justify-center text-accent mb-3">
+        <Icon className="w-5 h-5" aria-hidden="true" />
       </div>
-      <h3 className="text-base font-semibold text-slate-200">{title}</h3>
-      <p className="text-xs text-slate-400 max-w-sm mt-1 mb-4 leading-relaxed">
+      <h3 className="text-sm sm:text-base font-semibold text-fg-primary">{title}</h3>
+      <p className="text-xs text-fg-secondary max-w-sm mt-1 mb-4 leading-relaxed">
         {description}
       </p>
       {action}

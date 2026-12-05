@@ -2,6 +2,7 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 
+import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import Layout from './components/layout/Layout';
@@ -24,16 +25,17 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 
 function PageLoader() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-300">
-      <div className="text-sm">Loading page...</div>
+    <div className="flex min-h-screen items-center justify-center bg-app text-fg-secondary font-sans">
+      <div className="text-sm font-medium tracking-tight">Loading SentinelAI...</div>
     </div>
   );
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
         <Suspense fallback={<PageLoader />}>
           <Routes>
             {/* Public Authentication Routes */}
@@ -52,7 +54,7 @@ export default function App() {
               <Route index element={<Navigate to="/dashboard" replace />} />
               <Route path="dashboard" element={<DashboardPage />} />
               <Route path="alerts" element={<AlertsPage />} />
-              <Route path="alerts/:id" element={<AlertDetailPage />} />
+              <Route path="alerts/:alertId" element={<AlertDetailPage />} />
               <Route path="cases" element={<CasesPage />} />
               <Route path="cases/:caseId" element={<CaseDetailPage />} />
               <Route path="ingestion" element={<IngestionPage />} />
@@ -68,5 +70,6 @@ export default function App() {
         </Suspense>
       </BrowserRouter>
     </AuthProvider>
+  </ThemeProvider>
   );
 }

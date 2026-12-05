@@ -45,6 +45,16 @@ except Exception as e:
     print('        Please ensure mongod is started: brew services start mongodb-community')
 " || true
 
-# Launch FastAPI server with Uvicorn
+# Launch FastAPI server with Uvicorn (scoped strictly to backend/app so WatchFiles
+# never watches frontend/, node_modules/, datasets/, .venv/, logs, or caches)
 echo "[*] Launching FastAPI backend on http://localhost:8000 (API docs at http://localhost:8000/docs)..."
-exec uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
+exec uvicorn app.main:app \
+  --app-dir backend \
+  --host 0.0.0.0 \
+  --port 8000 \
+  --reload \
+  --reload-dir "$PROJECT_ROOT/backend/app" \
+  --reload-exclude "*.pyc" \
+  --reload-exclude "*.pyo" \
+  --reload-exclude "__pycache__" \
+  --reload-exclude "*.log"

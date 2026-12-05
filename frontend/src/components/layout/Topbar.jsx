@@ -1,13 +1,55 @@
-import React, { useState, useEffect } from 'react';
-import { Menu, Activity, Database, Sparkles, Clock, RefreshCw, LogOut } from 'lucide-react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import {
+  Menu,
+  Activity,
+  Database,
+  Sparkles,
+  RefreshCw,
+  LogOut,
+  Sun,
+  Moon,
+  ChevronRight,
+  ChevronDown,
+  Settings,
+} from 'lucide-react';
 import { getHealth } from '../../services/api';
 import { useAuth } from '../../context/useAuth';
+import { useTheme } from '../../context/useTheme';
+import { Badge } from '../ui/Badge';
+import { IconButton } from '../ui/Button';
+
+const ROUTE_META = {
+  dashboard: { section: 'SOC Operations', title: 'Dashboard' },
+  alerts: { section: 'SOC Operations', title: 'Alerts Queue', detailPrefix: 'Alert' },
+  cases: { section: 'SOC Operations', title: 'Cases & Incidents', detailPrefix: 'Case' },
+  ingestion: { section: 'Telemetry & Simulation', title: 'Data Ingestion' },
+  simulator: { section: 'Telemetry & Simulation', title: 'Threat Simulator' },
+  users: { section: 'Intelligence & Governance', title: 'User Directory', detailPrefix: 'Profile' },
+  analytics: { section: 'Intelligence & Governance', title: 'Analytics' },
+  model: { section: 'Intelligence & Governance', title: 'ML Pipeline' },
+  settings: { section: 'Intelligence & Governance', title: 'Settings' },
+};
+
+function getInitials(name, email) {
+  const source = (name || email || 'OP').trim();
+  const parts = source.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
 
 export default function Topbar({ onMenuClick }) {
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(false);
   const [utcTime, setUtcTime] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  const location = useLocation();
   const { user, logout } = useAuth();
+  const { theme, isDark, toggleTheme } = useTheme();
 
   const fetchHealth = async () => {
     try {
@@ -20,6 +62,7 @@ export default function Topbar({ onMenuClick }) {
         ml_model: false,
         mongodb: false,
         gemini: false,
+        gemini_configured: false,
       });
     } finally {
       setLoading(false);
@@ -31,7 +74,7 @@ export default function Topbar({ onMenuClick }) {
     queueMicrotask(() => {
       if (!cancelled) fetchHealth();
     });
-    const interval = setInterval(fetchHealth, 30000); // 30s poll
+    const interval = setInterval(fetchHealth, 30000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -41,138 +84,285 @@ export default function Topbar({ onMenuClick }) {
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
-      setUtcTime(now.toUTCString().replace('GMT', 'UTC'));
+      setUtcTime(now.toISOString().slice(11, 19) + ' UTC');
     };
     updateClock();
     const clockInterval = setInterval(updateClock, 1000);
     return () => clearInterval(clockInterval);
   }, []);
 
-  const getRoleBadgeClass = (role) => {
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [menuOpen]);
+
+  const breadcrumbs = useMemo(() => {
+    const segments = location.pathname.split('/').filter(Boolean);
+    const rootKey = segments[0] || 'dashboard';
+    const meta = ROUTE_META[rootKey] || { section: 'SentinelAI', title: 'Workspace' };
+    const crumbs = [{ label: meta.section, to: null }];
+
+    if (segments[1]) {
+      crumbs.push({ label: meta.title, to: `/${rootKey}` });
+      crumbs.push({
+        label: decodeURIComponent(segments[1]),
+        to: null,
+        mono: true,
+      });
+    } else {
+      crumbs.push({ label: meta.title, to: null });
+    }
+    return crumbs;
+  }, [location.pathname]);
+
+  const getRoleVariant = (role) => {
     switch (role?.toUpperCase()) {
       case 'ADMIN':
-        return 'bg-purple-500/15 text-purple-300 border-purple-500/40';
+        return 'teal';
       case 'ANALYST':
-        return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40';
+        return 'info';
       case 'VIEWER':
       default:
-        return 'bg-slate-700/30 text-slate-300 border-slate-700';
+        return 'neutral';
     }
   };
 
+  const isGeminiReady = Boolean(health?.gemini || health?.gemini_configured);
+  const aiFallbackActive = Boolean(health?.ai_fallback_active || health?.ai_status === 'fallback');
+
   return (
-    <header className="h-16 bg-[#0a0e1a]/90 backdrop-blur-md border-b border-slate-800/80 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-30">
-      {/* Left: Mobile Toggle & Page Context */}
-      <div className="flex items-center gap-3">
-        <button
+    <header className="h-16 bg-surface/95 backdrop-blur-sm border-b border-border-subtle px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+      {/* Left: Mobile Drawer Trigger + Route Breadcrumbs */}
+      <div className="flex items-center gap-3 min-w-0">
+        <IconButton
           onClick={onMenuClick}
-          className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg lg:hidden cursor-pointer"
-          aria-label="Toggle Navigation"
+          className="lg:hidden"
+          aria-label="Open navigation menu"
         >
           <Menu className="w-5 h-5" />
-        </button>
+        </IconButton>
 
-        <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-slate-400">
-          <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
-          <span className="text-slate-300 font-semibold">SOC MONITOR</span>
-          <span className="text-slate-600">/</span>
-          <span>CERT R4.2 TELEMETRY</span>
-        </div>
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs min-w-0">
+          <span className="hidden sm:inline font-semibold text-fg-primary shrink-0">
+            SentinelAI
+          </span>
+          {breadcrumbs.map((crumb, idx) => (
+            <React.Fragment key={`${crumb.label}-${idx}`}>
+              <ChevronRight
+                className={`w-3.5 h-3.5 text-fg-muted shrink-0 ${idx === 0 ? 'hidden sm:inline' : ''}`}
+                aria-hidden="true"
+              />
+              {crumb.to ? (
+                <Link
+                  to={crumb.to}
+                  className="text-fg-secondary hover:text-fg-primary transition-colors truncate"
+                >
+                  {crumb.label}
+                </Link>
+              ) : (
+                <span
+                  className={`truncate ${
+                    idx === 0
+                      ? 'hidden sm:inline text-fg-muted'
+                      : 'font-semibold text-fg-primary'
+                  } ${crumb.mono ? 'font-mono' : ''}`}
+                >
+                  {crumb.label}
+                </span>
+              )}
+            </React.Fragment>
+          ))}
+        </nav>
       </div>
 
-      {/* Right: Health Telemetry Badges, Clock & User Profile */}
-      <div className="flex items-center gap-2 sm:gap-4">
-        {/* UTC Clock */}
-        <div className="hidden xl:flex items-center gap-1.5 text-[11px] font-mono text-slate-400 bg-slate-900/60 px-2.5 py-1 rounded border border-slate-800">
-          <Clock className="w-3.5 h-3.5 text-slate-500" />
-          <span>{utcTime || 'UTC Live'}</span>
+      {/* Right: Health Status, UTC Clock, Theme Switcher, Operator Profile */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Live UTC Clock */}
+        <div
+          className="hidden xl:flex items-center px-2.5 h-8 rounded-[var(--radius-md)] bg-surface-secondary border border-border-subtle text-[11px] font-mono tabular-nums text-fg-secondary"
+          title="Coordinated Universal Time"
+        >
+          {utcTime || '00:00:00 UTC'}
         </div>
 
-        {/* Live Service Indicators */}
-        <div className="hidden md:flex items-center gap-1.5 sm:gap-2">
-          {/* ML Model Status */}
+        {/* Service Health Badges */}
+        <div className="hidden md:flex items-center gap-1.5">
           <div
-            className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900/80 border border-slate-800 text-[11px] font-mono"
+            className="flex items-center gap-1.5 px-2.5 h-8 rounded-[var(--radius-md)] bg-surface-secondary border border-border-subtle text-[11px] font-mono"
             title="Isolation Forest Detection Model"
           >
-            <Activity className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="hidden sm:inline text-slate-400">ML:</span>
+            <Activity className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+            <span className="text-fg-muted hidden lg:inline">ML</span>
             <span
-              className={health?.ml_model ? 'text-emerald-400 font-semibold' : 'text-red-400'}
+              className={
+                health?.ml_model
+                  ? 'text-[var(--status-low)] font-semibold'
+                  : 'text-[var(--status-critical)] font-semibold'
+              }
             >
               {health?.ml_model ? 'ONLINE' : 'OFFLINE'}
             </span>
           </div>
 
-          {/* MongoDB Status */}
           <div
-            className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900/80 border border-slate-800 text-[11px] font-mono"
-            title="MongoDB Data Store"
+            className="flex items-center gap-1.5 px-2.5 h-8 rounded-[var(--radius-md)] bg-surface-secondary border border-border-subtle text-[11px] font-mono"
+            title="MongoDB Persistence Store"
           >
-            <Database className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="hidden sm:inline text-slate-400">DB:</span>
-            <span
-              className={health?.mongodb ? 'text-emerald-400 font-semibold' : 'text-red-400'}
-            >
-              {health?.mongodb ? 'CONNECTED' : 'DISCONNECTED'}
-            </span>
-          </div>
-
-          {/* Gemini AI Status */}
-          <div
-            className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900/80 border border-slate-800 text-[11px] font-mono"
-            title="Gemini AI Threat Reasoning Engine"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            <span className="hidden sm:inline text-slate-400">AI:</span>
+            <Database className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+            <span className="text-fg-muted hidden lg:inline">DB</span>
             <span
               className={
-                health?.gemini || health?.gemini_configured
-                  ? 'text-purple-300 font-semibold'
-                  : 'text-amber-400'
+                health?.mongodb
+                  ? 'text-[var(--status-low)] font-semibold'
+                  : 'text-[var(--status-critical)] font-semibold'
               }
             >
-              {health?.gemini || health?.gemini_configured ? 'GEMINI' : 'FALLBACK'}
+              {health?.mongodb ? 'UP' : 'DOWN'}
             </span>
           </div>
 
-          {/* Refresh Button */}
-          <button
+          <div
+            className="flex items-center gap-1.5 px-2.5 h-8 rounded-[var(--radius-md)] bg-surface-secondary border border-border-subtle text-[11px] font-mono"
+            title={
+              health?.ai_model
+                ? `AI Engine: ${health.ai_model} (${isGeminiReady && !aiFallbackActive ? 'Live' : 'Fallback'})`
+                : 'Gemini AI Threat Reasoning Engine'
+            }
+          >
+            <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+            <span className="text-fg-muted hidden lg:inline">AI</span>
+            <span
+              className={
+                isGeminiReady && !aiFallbackActive
+                  ? 'text-accent font-semibold'
+                  : 'text-[var(--status-medium)] font-semibold'
+              }
+            >
+              {isGeminiReady && !aiFallbackActive ? 'GEMINI' : 'FALLBACK'}
+            </span>
+          </div>
+
+          <IconButton
             onClick={fetchHealth}
             disabled={loading}
-            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-850 rounded border border-slate-800 transition-colors cursor-pointer"
+            variant="secondary"
+            aria-label="Refresh system health"
             title="Refresh System Health"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-cyan-400' : ''}`} />
-          </button>
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-accent' : ''}`} />
+          </IconButton>
         </div>
 
-        {/* User Profile & Role Info */}
-        {user && (
-          <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
-            <div className="flex flex-col items-end text-right">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-medium text-slate-200">{user.name || user.email}</span>
-                <span
-                  className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded border font-semibold ${getRoleBadgeClass(
-                    user.role
-                  )}`}
-                >
-                  {user.role || 'ANALYST'}
-                </span>
-              </div>
-              <span className="text-[10px] text-slate-400 font-mono hidden sm:inline">
-                {user.email}
-              </span>
-            </div>
+        {/* Global Dark/Light Theme Toggle */}
+        <IconButton
+          onClick={toggleTheme}
+          variant="secondary"
+          aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}
+          title={`Theme: ${theme === 'dark' ? 'Dark' : 'Light'} (click to switch)`}
+        >
+          {isDark ? <Sun className="w-4 h-4 text-[var(--status-medium)]" /> : <Moon className="w-4 h-4 text-accent" />}
+        </IconButton>
 
+        {/* Operator Profile Menu & Sign-Out */}
+        {user && (
+          <div className="relative pl-1.5 border-l border-border-subtle" ref={menuRef}>
             <button
-              onClick={logout}
-              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg border border-slate-800 hover:border-rose-500/30 transition-colors cursor-pointer"
-              title="Sign Out of Session"
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              className="flex items-center gap-2 h-8 px-2 rounded-[var(--radius-md)] hover:bg-surface-secondary transition-colors cursor-pointer"
             >
-              <LogOut className="w-4 h-4" />
+              <span className="w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--accent-tint)] border border-[var(--accent-border)] text-accent text-[11px] font-mono font-semibold flex items-center justify-center shrink-0">
+                {getInitials(user.name, user.email)}
+              </span>
+              <span className="hidden sm:inline text-xs font-medium text-fg-primary max-w-[120px] truncate">
+                {user.name || user.email}
+              </span>
+              <Badge
+                variant={getRoleVariant(user.role)}
+                size="sm"
+                mono
+                className="hidden md:inline-flex uppercase"
+              >
+                {user.role || 'ANALYST'}
+              </Badge>
+              <ChevronDown className="w-3.5 h-3.5 text-fg-muted hidden sm:inline" aria-hidden="true" />
             </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-60 rounded-[var(--radius-lg)] bg-surface border border-border-strong shadow-[var(--shadow-popover)] py-1.5 z-50"
+              >
+                <div className="px-3.5 py-2.5 border-b border-border-subtle">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-fg-primary truncate">
+                      {user.name || 'SOC Operator'}
+                    </span>
+                    <Badge variant={getRoleVariant(user.role)} size="sm" mono className="uppercase">
+                      {user.role || 'ANALYST'}
+                    </Badge>
+                  </div>
+                  <div className="text-[11px] font-mono text-fg-secondary truncate mt-0.5">
+                    {user.email}
+                  </div>
+                </div>
+
+                <div className="py-1">
+                  <Link
+                    to="/settings"
+                    role="menuitem"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2 text-xs text-fg-secondary hover:text-fg-primary hover:bg-surface-secondary transition-colors"
+                  >
+                    <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Environment &amp; Settings</span>
+                  </Link>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      toggleTheme();
+                    }}
+                    className="w-full flex items-center justify-between px-3.5 py-2 text-xs text-fg-secondary hover:text-fg-primary hover:bg-surface-secondary transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                      <span>Switch to {isDark ? 'Light' : 'Dark'} Mode</span>
+                    </span>
+                  </button>
+                </div>
+
+                <div className="pt-1 border-t border-border-subtle">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[var(--status-critical)] hover:bg-[var(--status-critical-bg)] transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

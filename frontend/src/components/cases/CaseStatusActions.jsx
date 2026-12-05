@@ -8,6 +8,9 @@ import {
   Lock,
 } from 'lucide-react';
 import { updateCaseStatus } from '../../services/api';
+import { Card, CardBody } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
 
 export default function CaseStatusActions({
   caseData,
@@ -28,7 +31,11 @@ export default function CaseStatusActions({
     try {
       setLoading(true);
       setError(null);
-      const updated = await updateCaseStatus(caseData.case_id, 'INVESTIGATING', 'Analyst initiated investigation');
+      const updated = await updateCaseStatus(
+        caseData.case_id,
+        'INVESTIGATING',
+        'Analyst initiated investigation'
+      );
       onStatusUpdated(updated);
     } catch (err) {
       setError(err.response?.data?.detail || err.message || 'Failed to start investigation.');
@@ -39,91 +46,96 @@ export default function CaseStatusActions({
 
   if (!isAnalyst) {
     return (
-      <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs font-mono text-slate-400 flex items-center gap-2">
-        <Lock className="w-4 h-4 text-slate-500" />
-        <span>View-only mode (Read-only operator privileges). Status transitions disabled.</span>
-      </div>
+      <Card padding="md">
+        <div className="flex items-center gap-2.5 text-xs text-fg-secondary">
+          <Lock className="h-4 w-4 text-fg-muted shrink-0" />
+          <span>View-only mode (Read-only operator privileges). Status transitions disabled.</span>
+        </div>
+      </Card>
     );
   }
 
   return (
-    <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3 shadow-lg">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
-          Incident Lifecycle Actions
-        </span>
-        <span className="text-[11px] font-mono text-cyan-400">
-          State: <span className="font-bold">{currentStatus}</span>
-        </span>
-      </div>
-
-      {error && (
-        <div className="p-2.5 rounded bg-red-950/60 border border-red-800/80 text-[11px] font-mono text-red-300 flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-          <span>{error}</span>
+    <Card>
+      <CardBody className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
+            Incident Lifecycle Actions
+          </span>
+          <Badge variant="teal" mono size="sm">
+            State: {currentStatus}
+          </Badge>
         </div>
-      )}
 
-      <div className="flex items-center gap-2 flex-wrap">
-        {/* OPEN STATE ACTION */}
-        {currentStatus === 'OPEN' && (
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleStartInvestigation}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-mono font-bold shadow-lg shadow-blue-600/20 disabled:opacity-50 transition-all cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            <span>{loading ? 'Transitioning...' : 'Start Investigation'}</span>
-          </button>
+        {error && (
+          <div className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-3 py-2 text-xs text-[var(--status-critical)]">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
         )}
 
-        {/* INVESTIGATING STATE ACTION */}
-        {currentStatus === 'INVESTIGATING' && (
-          <button
-            type="button"
-            onClick={onOpenResolveModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-bold shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Resolve Case</span>
-          </button>
-        )}
-
-        {/* RESOLVED STATE ACTIONS */}
-        {currentStatus === 'RESOLVED' && (
-          <>
-            <button
+        <div className="flex items-center gap-2 flex-wrap">
+          {currentStatus === 'OPEN' && (
+            <Button
               type="button"
-              onClick={onOpenCloseModal}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-mono font-bold shadow-sm transition-all cursor-pointer"
+              variant="primary"
+              size="md"
+              icon={Play}
+              loading={loading}
+              onClick={handleStartInvestigation}
             >
-              <Archive className="w-3.5 h-3.5" />
-              <span>Close Case</span>
-            </button>
-            <button
+              {loading ? 'Transitioning...' : 'Start Investigation'}
+            </Button>
+          )}
+
+          {currentStatus === 'INVESTIGATING' && (
+            <Button
               type="button"
+              variant="primary"
+              size="md"
+              icon={CheckCircle2}
+              onClick={onOpenResolveModal}
+            >
+              Resolve Case
+            </Button>
+          )}
+
+          {currentStatus === 'RESOLVED' && (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                icon={Archive}
+                onClick={onOpenCloseModal}
+              >
+                Close Case
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                icon={RotateCcw}
+                onClick={onOpenReopenModal}
+              >
+                Reopen
+              </Button>
+            </>
+          )}
+
+          {currentStatus === 'CLOSED' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              icon={RotateCcw}
               onClick={onOpenReopenModal}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-800/80 text-xs font-mono font-medium transition-all cursor-pointer"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reopen</span>
-            </button>
-          </>
-        )}
-
-        {/* CLOSED STATE ACTIONS */}
-        {currentStatus === 'CLOSED' && (
-          <button
-            type="button"
-            onClick={onOpenReopenModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-800/80 text-xs font-mono font-bold transition-all cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reopen Case for Investigation</span>
-          </button>
-        )}
-      </div>
-    </div>
+              Reopen Case for Investigation
+            </Button>
+          )}
+        </div>
+      </CardBody>
+    </Card>
   );
 }

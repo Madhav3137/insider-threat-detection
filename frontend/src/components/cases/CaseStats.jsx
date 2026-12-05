@@ -6,68 +6,59 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
+import { Card } from '../ui/Card';
+
+const STAT_VARIANTS = [
+  {
+    key: 'total',
+    title: 'Total Cases',
+    icon: FolderKanban,
+    colorVar: 'var(--accent)',
+    subtext: 'All tracked incidents',
+    getValue: (s) => s?.total_cases ?? 0,
+  },
+  {
+    key: 'open',
+    title: 'Open Cases',
+    icon: AlertCircle,
+    colorVar: 'var(--status-high)',
+    subtext: 'Awaiting analyst triage',
+    getValue: (s) => s?.open_cases ?? s?.by_status?.OPEN ?? 0,
+  },
+  {
+    key: 'investigating',
+    title: 'Investigating',
+    icon: Clock,
+    colorVar: 'var(--status-info)',
+    subtext: 'Active analyst analysis',
+    getValue: (s) => s?.investigating_cases ?? s?.by_status?.INVESTIGATING ?? 0,
+  },
+  {
+    key: 'critical',
+    title: 'Critical Cases',
+    icon: AlertTriangle,
+    colorVar: 'var(--status-critical)',
+    subtext: 'Highest risk priority',
+    getValue: (s) => s?.critical_cases ?? s?.by_severity?.CRITICAL ?? 0,
+  },
+  {
+    key: 'resolved',
+    title: 'Resolved',
+    icon: CheckCircle2,
+    colorVar: 'var(--status-low)',
+    subtext: 'Findings classified',
+    getValue: (s) => s?.resolved_cases ?? s?.by_status?.RESOLVED ?? 0,
+  },
+];
 
 export default function CaseStats({ stats, loading = false }) {
-  const cards = [
-    {
-      title: 'Total Cases',
-      value: stats?.total_cases ?? 0,
-      icon: FolderKanban,
-      color: 'cyan',
-      textColor: 'text-cyan-400',
-      bgColor: 'bg-cyan-950/40',
-      borderColor: 'border-cyan-800/60',
-      subtext: 'All tracked incidents',
-    },
-    {
-      title: 'Open Cases',
-      value: stats?.open_cases ?? stats?.by_status?.OPEN ?? 0,
-      icon: AlertCircle,
-      color: 'rose',
-      textColor: 'text-rose-400',
-      bgColor: 'bg-rose-950/40',
-      borderColor: 'border-rose-800/60',
-      subtext: 'Awaiting analyst triage',
-    },
-    {
-      title: 'Investigating',
-      value: stats?.investigating_cases ?? stats?.by_status?.INVESTIGATING ?? 0,
-      icon: Clock,
-      color: 'blue',
-      textColor: 'text-blue-400',
-      bgColor: 'bg-blue-950/40',
-      borderColor: 'border-blue-800/60',
-      subtext: 'Active analyst analysis',
-    },
-    {
-      title: 'Critical Cases',
-      value: stats?.critical_cases ?? stats?.by_severity?.CRITICAL ?? 0,
-      icon: AlertTriangle,
-      color: 'red',
-      textColor: 'text-red-400',
-      bgColor: 'bg-red-950/40',
-      borderColor: 'border-red-800/60',
-      subtext: 'Highest risk priority',
-    },
-    {
-      title: 'Resolved',
-      value: stats?.resolved_cases ?? stats?.by_status?.RESOLVED ?? 0,
-      icon: CheckCircle2,
-      color: 'emerald',
-      textColor: 'text-emerald-400',
-      bgColor: 'bg-emerald-950/40',
-      borderColor: 'border-emerald-800/60',
-      subtext: 'Findings classified',
-    },
-  ];
-
   if (loading && !stats) {
     return (
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
         {[...Array(5)].map((_, i) => (
           <div
             key={i}
-            className="h-24 rounded-lg bg-slate-900/60 border border-slate-800 animate-pulse"
+            className="h-24 rounded-[var(--radius-lg)] bg-surface border border-border-subtle animate-pulse"
           />
         ))}
       </div>
@@ -76,28 +67,30 @@ export default function CaseStats({ stats, loading = false }) {
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-      {cards.map((card) => {
-        const Icon = card.icon;
+      {STAT_VARIANTS.map((item) => {
+        const Icon = item.icon;
         return (
-          <div
-            key={card.title}
-            className={`p-4 rounded-lg border ${card.bgColor} ${card.borderColor} flex flex-col justify-between transition-all hover:scale-[1.01]`}
-          >
+          <Card key={item.key} padding="md" className="flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono font-medium text-slate-400 truncate">
-                {card.title}
+              <span className="text-xs font-medium text-fg-secondary truncate">
+                {item.title}
               </span>
-              <Icon className={`w-4 h-4 ${card.textColor}`} />
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-2xl font-black font-mono text-slate-100 tracking-tight">
-                {card.value}
-              </span>
-              <span className="text-[10px] text-slate-500 font-mono hidden sm:inline">
-                {card.subtext}
+              <span
+                className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] border border-border-subtle bg-surface-secondary"
+                style={{ color: item.colorVar }}
+              >
+                <Icon className="h-3.5 w-3.5" />
               </span>
             </div>
-          </div>
+            <div className="mt-3 flex items-baseline justify-between gap-2">
+              <span className="font-sans text-2xl sm:text-[1.75rem] font-semibold text-fg-primary tabular-nums tracking-[-0.03em] leading-none">
+                {item.getValue(stats)}
+              </span>
+              <span className="text-[11px] text-fg-muted hidden sm:inline truncate">
+                {item.subtext}
+              </span>
+            </div>
+          </Card>
         );
       })}
     </div>

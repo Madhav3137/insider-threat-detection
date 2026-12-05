@@ -419,6 +419,7 @@ class UserProfileSummary(BaseModel):
     last_activity: Optional[str] = None
     latest_anomaly: Optional[str] = None
     is_simulated: bool = False
+    peak_anomaly_score: Optional[float] = None
     latest_anomaly_score: Optional[float] = None
     risk_components: Optional[Dict[str, float]] = None
     top_behavioral_indicators: List[Dict[str, Any]] = Field(default_factory=list)

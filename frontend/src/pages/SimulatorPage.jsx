@@ -1,22 +1,23 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
-  Play,
-  PlayCircle,
   RotateCcw,
-  Sparkles,
-  ShieldAlert,
-  ShieldCheck,
-  CheckCircle2,
-  AlertTriangle,
-  Flame,
-  Clock,
-  HardDrive,
-  Terminal,
-  Cpu,
   Layers,
   ChevronRight,
+  Terminal,
+  Play,
+  PlayCircle,
+  Flame,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Cpu,
   Info,
+  Moon,
+  Usb,
+  UserCheck,
+  ExternalLink,
 } from 'lucide-react';
 import {
   runSimulation,
@@ -24,71 +25,87 @@ import {
   resetSimulation,
   explainAlert,
 } from '../services/api';
+import { PageHeader } from '../components/ui/PageHeader';
+import { Card, CardHeader, CardBody } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
+import { Input } from '../components/ui/Input';
+import { Toast } from '../components/ui/Toast';
+import {
+  TableContainer,
+  Table,
+  TableHead,
+  TableHeaderCell,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '../components/ui/Table';
+import SeverityBadge from '../components/common/SeverityBadge';
+import AIIncidentBriefCard from '../components/alerts/AIIncidentBriefCard';
+import DeviationBarChart from '../components/alerts/DeviationBarChart';
+
+const PRESET_USERS = ['SIM_USER_001', 'SIM_USER_002', 'SIM_USER_003'];
 
 const SCENARIOS = [
   {
     id: 'normal_employee',
-    title: 'Normal Employee',
-    badge: 'Baseline Pattern',
-    badgeColor: 'border-emerald-700 bg-emerald-950/60 text-emerald-400',
-    description: 'Standard 9-to-5 working hours, single workstation, routine file access, normal email traffic, and everyday web browsing.',
-    indicator: 'Aligns closely with CERT training population averages (low anomaly score expected).',
-    icon: CheckCircle2,
-    accent: 'emerald',
+    title: 'Normal Baseline Employee',
+    description:
+      'Typical 9-to-5 logon cadence, internal emails, and standard web browsing within normative Z-score bounds.',
+    indicator: 'Low variance across all 20 telemetry dimensions',
+    badge: 'LOW RISK',
+    badgeVariant: 'low',
+    icon: UserCheck,
   },
   {
     id: 'after_hours_activity',
-    title: 'After-Hours Activity',
-    badge: 'Temporal Anomaly',
-    badgeColor: 'border-indigo-700 bg-indigo-950/60 text-indigo-400',
-    description: 'Multiple late-night workstation logins (11 PM - 3 AM), nocturnal emails to coworkers, and off-hour web browsing.',
-    indicator: 'Tests temporal access deviation without destructive actions.',
-    icon: Clock,
-    accent: 'indigo',
+    title: 'Nocturnal Access Escalation',
+    description:
+      'Off-hour workstation authentications combined with atypical web reconnaissance outside scheduled shift hours.',
+    indicator: 'Spike in after_hours_login_count & after_hours_web_count',
+    badge: 'MEDIUM / HIGH',
+    badgeVariant: 'high',
+    icon: Moon,
   },
   {
     id: 'usb_data_copy',
-    title: 'USB / Data Copy',
-    badge: 'Data Exfiltration',
-    badgeColor: 'border-amber-700 bg-amber-950/60 text-amber-400',
-    description: 'External removable storage device connections paired with bulk file copying (35+ files across .docx, .pdf, .zip, .sql).',
-    indicator: 'Simulates physical data leakage and bulk file stage-and-copy behavior.',
-    icon: HardDrive,
-    accent: 'amber',
+    title: 'Unauthorized USB Staging',
+    description:
+      'Sudden mount of multiple distinct removable storage drives accompanied by bulk multi-extension file copying.',
+    indicator: 'Spike in usb_connect_count, unique_devices & files_copied',
+    badge: 'HIGH RISK',
+    badgeVariant: 'high',
+    icon: Usb,
   },
   {
     id: 'multi_action_risk',
-    title: 'Multi-Action Insider Risk',
-    badge: 'Compound Threat',
-    badgeColor: 'border-red-700 bg-red-950/60 text-red-400',
-    description: 'Weekend nocturnal logins across multiple computers, removable USB drives, mass archive extraction, external emails with large attachments, and nighttime web uploads.',
-    indicator: 'Compound multi-vector deviation designed to evaluate full SOC alert escalation.',
+    title: 'Multi-Vector Exfiltration Chain',
+    description:
+      'Coordinated after-hours access, USB media staging, and large external emails with multiple attachments.',
+    indicator: 'Compound Z-score surge across USB, Email & Login vectors',
+    badge: 'CRITICAL',
+    badgeVariant: 'critical',
     icon: ShieldAlert,
-    accent: 'red',
   },
 ];
 
-const PRESET_USERS = ['SIM_USER_001', 'SIM_USER_002', 'SIM_USER_003'];
-
 export default function SimulatorPage() {
-  const [selectedScenario, setSelectedScenario] = useState('normal_employee');
-  const [selectedUser, setSelectedUser] = useState('SIM_USER_001');
+  const [selectedScenario, setSelectedScenario] = useState('multi_action_risk');
+  const [selectedUser, setSelectedUser] = useState(PRESET_USERS[0]);
   const [customUser, setCustomUser] = useState('');
 
-  // Execution States
-  const [isLoading, setIsLoading] = useState(false);
-  const [isLiveRunning, setIsLiveRunning] = useState(false);
-  const [error, setError] = useState(null);
-  const [successMessage, setSuccessMessage] = useState(null);
-
-  // Results State
   const [simResult, setSimResult] = useState(null);
   const [liveSteps, setLiveSteps] = useState([]);
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
 
-  // Gemini AI State
+  const [isLoading, setIsLoading] = useState(false);
+  const [isLiveRunning, setIsLiveRunning] = useState(false);
   const [isExplaining, setIsExplaining] = useState(false);
+
   const [incidentBrief, setIncidentBrief] = useState(null);
+  const [briefSource, setBriefSource] = useState('gemini');
+  const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
 
   const activeUserId = customUser.trim() || selectedUser;
 
@@ -139,7 +156,6 @@ export default function SimulatorPage() {
         is_simulated: true,
       });
 
-      // Animate steps progressively for rich visualization
       setLiveSteps(res.steps);
       for (let i = 0; i < res.steps.length; i++) {
         setCurrentStepIndex(i);
@@ -155,7 +171,11 @@ export default function SimulatorPage() {
   };
 
   const handleReset = async () => {
-    if (!window.confirm('Reset will permanently remove ONLY simulator-generated alerts and briefs (is_simulated: true). Real CERT records will remain untouched. Proceed?')) {
+    if (
+      !window.confirm(
+        'Reset will permanently remove ONLY simulator-generated alerts and briefs (is_simulated: true). Real CERT records will remain untouched. Proceed?'
+      )
+    ) {
       return;
     }
 
@@ -176,16 +196,17 @@ export default function SimulatorPage() {
     }
   };
 
-  const handleGenerateBrief = async () => {
+  const handleGenerateBrief = async (regenerate = false) => {
     if (!simResult?.alert_id) return;
 
     setIsExplaining(true);
     setError(null);
 
     try {
-      const res = await explainAlert(simResult.alert_id);
+      const res = await explainAlert(simResult.alert_id, regenerate);
       if (res.success && res.incident_brief) {
         setIncidentBrief(res.incident_brief);
+        setBriefSource(res.source || 'gemini');
       }
     } catch (err) {
       setError(err.message || 'Failed to generate AI incident brief.');
@@ -194,456 +215,461 @@ export default function SimulatorPage() {
     }
   };
 
-  const getSeverityBadge = (severity) => {
-    switch (severity?.toUpperCase()) {
-      case 'CRITICAL':
-        return 'bg-rose-950/80 text-rose-300 border-rose-700/80';
-      case 'HIGH':
-        return 'bg-red-950/80 text-red-300 border-red-700/80';
-      case 'MEDIUM':
-        return 'bg-amber-950/80 text-amber-300 border-amber-700/80';
-      case 'LOW':
-      default:
-        return 'bg-emerald-950/80 text-emerald-300 border-emerald-700/80';
-    }
-  };
-
   return (
-    <div className="space-y-8 pb-16">
-      {/* Top Banner Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900/90 to-cyan-950/30 border border-slate-800 shadow-xl">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
-              <Activity className="w-5 h-5 animate-pulse" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-white font-mono">
-              Sentinel<span className="text-cyan-400">AI</span> Threat Simulator
-            </h1>
-            <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase bg-cyan-950/90 border border-cyan-700 text-cyan-300">
-              SOC Demonstration
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-            Generate synthetic behavioral telemetry, aggregate into the production 20-feature schema, and observe live detection through the calibrated Primary Isolation Forest.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleReset}
+    <div className="space-y-6 pb-8">
+      <PageHeader
+        title="Threat Simulator"
+        subtitle="Generate synthetic behavioral telemetry, aggregate into the 20-feature schema, and evaluate live Isolation Forest detections"
+        breadcrumbs={[{ label: 'Operations', to: '/' }, { label: 'Simulator' }]}
+        badge={
+          <Badge variant="teal" mono size="sm">
+            <Activity className="h-3 w-3" />
+            SOC Demonstration
+          </Badge>
+        }
+        actions={
+          <Button
+            type="button"
+            variant="danger"
+            size="md"
+            icon={RotateCcw}
             disabled={isLoading || isLiveRunning}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 bg-slate-800/80 hover:bg-red-950/50 hover:text-red-300 border border-slate-700 hover:border-red-700/80 transition-all disabled:opacity-50 font-mono"
+            onClick={handleReset}
             title="Purges only records marked with is_simulated: true"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
             Reset Simulator Data
-          </button>
-        </div>
-      </div>
+          </Button>
+        }
+      />
 
-      {/* Notifications */}
       {error && (
-        <div className="p-4 rounded-xl bg-red-950/60 border border-red-800/80 text-red-200 text-xs flex items-center gap-3">
-          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-      {successMessage && (
-        <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-800/80 text-emerald-200 text-xs flex items-center gap-3">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{successMessage}</span>
-        </div>
+        <Toast
+          variant="error"
+          title="Simulation Error"
+          message={error}
+          onDismiss={() => setError(null)}
+        />
       )}
 
-      {/* Control Panel: Scenario Selection & User Target */}
+      {successMessage && (
+        <Toast
+          variant="success"
+          title="Simulation Status"
+          message={successMessage}
+          onDismiss={() => setSuccessMessage(null)}
+        />
+      )}
+
+      {/* Scenario Selector + Target Configuration */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* Scenario Picker (3 Cols) */}
         <div className="lg:col-span-3 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold text-slate-300 uppercase tracking-wider font-mono flex items-center gap-2">
-              <Layers className="w-3.5 h-3.5 text-cyan-400" />
+            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fg-secondary">
+              <Layers className="h-3.5 w-3.5 text-accent" />
               1. Choose Behavioral Scenario
             </h2>
-            <span className="text-[11px] text-slate-500 font-mono">Select telemetry pattern</span>
+            <span className="text-xs text-fg-muted">Select synthetic telemetry pattern</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {SCENARIOS.map((sc) => {
               const Icon = sc.icon;
               const isSelected = selectedScenario === sc.id;
               return (
-                <div
+                <button
                   key={sc.id}
+                  type="button"
                   onClick={() => setSelectedScenario(sc.id)}
-                  className={`p-4 rounded-xl cursor-pointer border transition-all relative flex flex-col justify-between ${
+                  className={`text-left rounded-[var(--radius-lg)] border p-4 transition-colors flex flex-col justify-between cursor-pointer ${
                     isSelected
-                      ? 'bg-slate-850 border-cyan-500/80 shadow-lg shadow-cyan-950/40 ring-1 ring-cyan-500/50'
-                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 hover:bg-slate-850/50'
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-tint)]'
+                      : 'border-border-subtle bg-surface hover:border-border-strong'
                   }`}
+                  style={{ boxShadow: 'var(--shadow-card)' }}
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className={`p-1.5 rounded-md ${isSelected ? 'bg-cyan-500/20 text-cyan-400' : 'bg-slate-800 text-slate-400'}`}>
-                          <Icon className="w-4 h-4" />
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] border ${
+                            isSelected
+                              ? 'border-[var(--accent-border)] bg-surface text-accent'
+                              : 'border-border-subtle bg-surface-secondary text-fg-muted'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
                         </div>
-                        <span className="font-bold text-sm text-slate-100 font-mono">{sc.title}</span>
+                        <span className="font-semibold text-sm text-fg-primary leading-snug">
+                          {sc.title}
+                        </span>
                       </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-mono border ${sc.badgeColor}`}>
+                      <Badge variant={sc.badgeVariant} mono size="sm" className="shrink-0">
                         {sc.badge}
-                      </span>
+                      </Badge>
                     </div>
-                    <p className="text-xs text-slate-400 leading-relaxed">{sc.description}</p>
+                    <p className="text-xs text-fg-secondary leading-relaxed">{sc.description}</p>
                   </div>
 
-                  <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                    <span className="truncate max-w-[280px]">{sc.indicator}</span>
-                    <ChevronRight className={`w-3.5 h-3.5 ${isSelected ? 'text-cyan-400' : 'text-slate-600'}`} />
+                  <div className="mt-3 pt-3 border-t border-border-subtle flex items-start justify-between gap-2 text-xs font-sans text-fg-muted">
+                    <span className="leading-relaxed break-words" title={sc.indicator}>
+                      {sc.indicator}
+                    </span>
+                    <ChevronRight
+                      className={`h-3.5 w-3.5 mt-0.5 shrink-0 ${
+                        isSelected ? 'text-accent' : 'text-fg-muted'
+                      }`}
+                    />
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
 
-        {/* Target Identity & Execution Actions (1 Col) */}
-        <div className="space-y-4 p-5 rounded-2xl bg-slate-900/60 border border-slate-800 flex flex-col justify-between">
-          <div className="space-y-3">
-            <h2 className="text-xs font-bold text-slate-300 uppercase tracking-wider font-mono flex items-center gap-2">
-              <Terminal className="w-3.5 h-3.5 text-cyan-400" />
-              2. Synthetic Target
-            </h2>
-
-            <div className="space-y-2">
-              <label className="text-[11px] text-slate-400 font-mono">Select Identity (Tagged SIMULATED)</label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {PRESET_USERS.map((usr) => (
-                  <button
-                    key={usr}
-                    onClick={() => {
-                      setSelectedUser(usr);
-                      setCustomUser('');
-                    }}
-                    className={`px-2 py-1.5 rounded text-[11px] font-mono border transition-all ${
-                      selectedUser === usr && !customUser
-                        ? 'bg-cyan-950/80 border-cyan-500 text-cyan-300 font-bold'
-                        : 'bg-slate-800/60 border-slate-700/60 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {usr.replace('SIM_USER_', 'SIM_')}
-                  </button>
-                ))}
+        <Card className="flex flex-col justify-between">
+          <CardHeader title="2. Synthetic Target" icon={Terminal} />
+          <CardBody className="flex flex-1 flex-col justify-between space-y-5">
+            <div className="space-y-3">
+              <div>
+                <span className="block text-xs font-medium text-fg-secondary mb-2">
+                  Select Identity (Tagged SIMULATED)
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {PRESET_USERS.map((usr) => {
+                    const active = selectedUser === usr && !customUser;
+                    return (
+                      <button
+                        key={usr}
+                        type="button"
+                        onClick={() => {
+                          setSelectedUser(usr);
+                          setCustomUser('');
+                        }}
+                        className={`rounded-[var(--radius-sm)] border px-2 py-1.5 font-mono text-[11px] transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-tint)] text-accent font-semibold'
+                            : 'border-border-subtle bg-surface-secondary text-fg-secondary hover:text-fg-primary'
+                        }`}
+                      >
+                        {usr.replace('SIM_USER_', 'SIM_')}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <input
-                type="text"
+              <Input
+                mono
                 placeholder="Or custom synthetic user ID..."
                 value={customUser}
                 onChange={(e) => setCustomUser(e.target.value.toUpperCase())}
-                className="w-full mt-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500/80 placeholder:text-slate-600"
+                aria-label="Custom synthetic user ID"
               />
+
+              <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3 font-mono text-[11px] space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-fg-muted">Active Target:</span>
+                  <span className="font-semibold text-accent">{activeUserId}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-fg-muted">Database Tag:</span>
+                  <span className="text-[var(--status-medium)]">user_type: SIMULATED</span>
+                </div>
+              </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800/80 text-[11px] font-mono space-y-1 text-slate-400">
-              <div className="flex justify-between">
-                <span>Active Target:</span>
-                <span className="text-cyan-400 font-bold">{activeUserId}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Database Tag:</span>
-                <span className="text-amber-400">user_type: SIMULATED</span>
-              </div>
+            <div className="space-y-2.5 pt-2">
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                icon={Play}
+                loading={isLoading && !isLiveRunning}
+                disabled={isLoading || isLiveRunning}
+                onClick={handleRunSingle}
+                className="w-full"
+              >
+                {isLoading && !isLiveRunning ? 'Evaluating Telemetry...' : 'Run Single Simulation'}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                icon={PlayCircle}
+                loading={isLiveRunning}
+                disabled={isLoading || isLiveRunning}
+                onClick={handleRunLive}
+                className="w-full"
+              >
+                {isLiveRunning ? 'Streaming Steps...' : 'Run Progressive Stream'}
+              </Button>
             </div>
-          </div>
-
-          <div className="space-y-2 pt-4">
-            <button
-              onClick={handleRunSingle}
-              disabled={isLoading || isLiveRunning}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-mono text-xs font-bold text-white bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 shadow-lg shadow-cyan-950/50 disabled:opacity-50 transition-all"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {isLoading && !isLiveRunning ? 'Evaluating Telemetry...' : 'Run Single Simulation'}
-            </button>
-
-            <button
-              onClick={handleRunLive}
-              disabled={isLoading || isLiveRunning}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-mono text-xs font-bold text-cyan-300 bg-cyan-950/40 hover:bg-cyan-950/80 border border-cyan-800/80 hover:border-cyan-600 disabled:opacity-50 transition-all"
-            >
-              <PlayCircle className="w-4 h-4 text-cyan-400" />
-              {isLiveRunning ? 'Streaming Steps...' : 'Run Progressive Stream'}
-            </button>
-          </div>
-        </div>
+          </CardBody>
+        </Card>
       </div>
 
-      {/* Live Stream Animated Progress (if live mode active or steps available) */}
+      {/* Live Progressive Stream */}
       {liveSteps.length > 0 && (
-        <div className="space-y-3 p-5 rounded-2xl bg-slate-900/80 border border-cyan-800/50 shadow-xl">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Flame className="w-4 h-4 text-amber-400 animate-pulse" />
-              <h3 className="text-xs font-bold text-white uppercase tracking-wider font-mono">
-                Progressive Real-Time Event Stream
-              </h3>
-            </div>
-            <span className="text-[11px] font-mono text-cyan-400">
-              Step {currentStepIndex + 1} of {liveSteps.length}
-            </span>
-          </div>
+        <Card>
+          <CardHeader
+            title="Progressive Real-Time Event Stream"
+            icon={Flame}
+            actions={
+              <Badge variant="teal" mono size="sm">
+                Step {currentStepIndex + 1} of {liveSteps.length}
+              </Badge>
+            }
+          />
+          <CardBody>
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+              {liveSteps.map((step, idx) => {
+                const isActive = idx <= currentStepIndex;
+                const isCurrent = idx === currentStepIndex;
+                return (
+                  <div
+                    key={step.step}
+                    className={`rounded-[var(--radius-md)] border p-3.5 transition-all flex flex-col justify-between ${
+                      isCurrent
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-tint)]'
+                        : isActive
+                        ? 'border-border-strong bg-surface-secondary'
+                        : 'border-border-subtle bg-surface-secondary/40 opacity-45'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <Badge variant="neutral" mono size="sm">
+                          Step {step.step}
+                        </Badge>
+                        <SeverityBadge severity={step.severity} />
+                      </div>
+                      <div className="text-xs font-semibold text-fg-primary truncate">
+                        {step.title}
+                      </div>
+                      <p className="text-[11px] text-fg-secondary leading-snug line-clamp-2">
+                        {step.description}
+                      </p>
+                    </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3 pt-2">
-            {liveSteps.map((step, idx) => {
-              const isActive = idx <= currentStepIndex;
-              const isCurrent = idx === currentStepIndex;
-              return (
-                <div
-                  key={step.step}
-                  className={`p-3.5 rounded-xl border transition-all flex flex-col justify-between ${
-                    isCurrent
-                      ? 'bg-cyan-950/40 border-cyan-500 ring-1 ring-cyan-500'
-                      : isActive
-                      ? 'bg-slate-850 border-slate-700'
-                      : 'bg-slate-900/30 border-slate-800/50 opacity-40'
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                        Step {step.step}
-                      </span>
-                      <span className={`text-[10px] font-mono font-bold px-1.5 py-0.2 rounded border ${getSeverityBadge(step.severity)}`}>
-                        {step.severity}
+                    <div className="mt-3 pt-2 border-t border-border-subtle font-mono text-[11px] flex items-center justify-between">
+                      <span className="text-fg-muted">Score</span>
+                      <span className="font-bold text-accent tabular-nums">
+                        {step.anomaly_score.toFixed(1)}
                       </span>
                     </div>
-                    <div className="text-xs font-bold text-slate-200 font-mono truncate">{step.title}</div>
-                    <p className="text-[10px] text-slate-400 leading-tight line-clamp-2">{step.description}</p>
                   </div>
-
-                  <div className="mt-3 pt-2 border-t border-slate-800 text-[11px] font-mono flex items-center justify-between">
-                    <span className="text-slate-400">Score:</span>
-                    <span className="font-extrabold text-cyan-300">{step.anomaly_score.toFixed(1)}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                );
+              })}
+            </div>
+          </CardBody>
+        </Card>
       )}
 
-      {/* Model Scoring & Detection Results Banner */}
+      {/* Detection Output & Inspection */}
       {simResult && (
         <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900/90 to-slate-950 border border-slate-800 shadow-2xl space-y-6">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className={`p-3 rounded-xl border ${simResult.is_anomaly ? 'bg-red-950/80 border-red-700 text-red-400' : 'bg-emerald-950/80 border-emerald-700 text-emerald-400'}`}>
-                  {simResult.is_anomaly ? <ShieldAlert className="w-6 h-6" /> : <ShieldCheck className="w-6 h-6" />}
+          <Card>
+            <CardHeader
+              title={
+                simResult.is_anomaly ? 'Anomaly Outlier Detected' : 'Normal Baseline Behavior'
+              }
+              subtitle="Isolation Forest detection verdict and synthetic telemetry telemetry vector"
+              icon={simResult.is_anomaly ? ShieldAlert : ShieldCheck}
+              actions={
+                <div className="flex flex-wrap items-center gap-2">
+                  {simResult.alert_id && (
+                    <Link
+                      to={`/alerts/${simResult.alert_id}`}
+                      className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-2.5 py-1 font-mono text-xs font-medium text-accent hover:border-[var(--accent-border)] transition-colors"
+                    >
+                      <span>{simResult.alert_id}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  )}
+
+                  {simResult.alert_id && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="xs"
+                      icon={Sparkles}
+                      loading={isExplaining}
+                      onClick={() => handleGenerateBrief(false)}
+                    >
+                      {isExplaining ? 'Reasoning with Gemini...' : 'Generate AI Investigation Brief'}
+                    </Button>
+                  )}
                 </div>
-                <div>
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                    Isolation Forest Verdict
+              }
+            />
+            <CardBody className="space-y-6">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-4 space-y-2">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                    Normalized Anomaly Score
                   </div>
-                  <div className="text-lg font-bold font-mono text-white flex items-center gap-2">
-                    {simResult.is_anomaly ? (
-                      <span className="text-red-400">ANOMALY OUTLIER DETECTED</span>
-                    ) : (
-                      <span className="text-emerald-400">NORMAL BASELINE BEHAVIOR</span>
-                    )}
+                  <div className="font-sans text-2xl sm:text-[1.75rem] font-semibold tracking-[-0.03em] leading-none text-accent tabular-nums">
+                    {simResult.anomaly_score.toFixed(2)}
+                    <span className="font-mono text-xs font-normal text-fg-muted"> / 100</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden border border-border-subtle">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(100, Math.max(5, simResult.anomaly_score))}%`,
+                        backgroundColor:
+                          simResult.anomaly_score >= 75
+                            ? 'var(--status-critical)'
+                            : simResult.anomaly_score >= 50
+                            ? 'var(--status-medium)'
+                            : 'var(--status-low)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-4 space-y-2">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                    SOC Severity Tier
+                  </div>
+                  <div>
+                    <SeverityBadge severity={simResult.severity} />
+                  </div>
+                  <div className="text-[11px] text-fg-muted">
+                    Calibrated at 1.5% contamination
+                  </div>
+                </div>
+
+                <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-4 space-y-1">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                    Events Generated
+                  </div>
+                  <div className="font-sans text-2xl sm:text-[1.75rem] font-semibold tracking-[-0.03em] leading-none text-fg-primary tabular-nums">
+                    {simResult.events?.length || 0}
+                  </div>
+                  <div className="text-[11px] text-fg-muted">Total telemetry events</div>
+                </div>
+
+                <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-4 space-y-1">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                    Production Features
+                  </div>
+                  <div className="font-sans text-2xl sm:text-[1.75rem] font-semibold tracking-[-0.03em] leading-none text-fg-primary tabular-nums">
+                    {Object.keys(simResult.features || {}).length}
+                  </div>
+                  <div className="text-[11px] text-[var(--status-low)]">
+                    Exact 20-feature schema
                   </div>
                 </div>
               </div>
 
-              {/* Alert ID & Gemini Trigger Action */}
-              <div className="flex items-center gap-3">
-                {simResult.alert_id && (
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-red-950/40 border border-red-800 text-red-300 text-xs font-mono">
-                    <span>Alert ID:</span>
-                    <span className="font-bold">{simResult.alert_id}</span>
-                  </div>
-                )}
-
-                {simResult.alert_id && (
-                  <button
-                    onClick={handleGenerateBrief}
-                    disabled={isExplaining}
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold text-white bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 shadow-lg shadow-purple-950/50 disabled:opacity-50 transition-all"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {isExplaining ? 'Reasoning with Gemini...' : 'Generate AI Investigation Brief'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Score & Telemetry Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 font-mono space-y-1">
-                <div className="text-[10px] text-slate-400 uppercase">Normalized Anomaly Score</div>
-                <div className="text-2xl font-extrabold text-cyan-400">
-                  {simResult.anomaly_score.toFixed(2)}
-                  <span className="text-xs text-slate-500 font-normal"> / 100</span>
-                </div>
-                <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-2">
-                  <div
-                    className={`h-full transition-all duration-700 ${
-                      simResult.anomaly_score >= 75
-                        ? 'bg-red-500'
-                        : simResult.anomaly_score >= 50
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-500'
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(5, simResult.anomaly_score))}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 font-mono space-y-1">
-                <div className="text-[10px] text-slate-400 uppercase">SOC Severity Tier</div>
-                <div className="flex items-center gap-2 pt-0.5">
-                  <span className={`px-2.5 py-1 rounded text-xs font-bold border ${getSeverityBadge(simResult.severity)}`}>
-                    {simResult.severity}
+              {/* Statistical Deviations Chart & Table */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fg-primary">
+                    <Cpu className="h-3.5 w-3.5 text-accent" />
+                    Why did the model flag this? (Empirical Feature Deviations)
+                  </h3>
+                  <span className="font-mono text-[11px] text-fg-muted">
+                    Z-score vs CERT training population mean
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-2">
-                  Calibrated at 1.5% contamination
-                </div>
+
+                {simResult.deviations?.length > 0 ? (
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                    <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-3">
+                      <DeviationBarChart deviations={simResult.deviations} />
+                    </div>
+
+                    <TableContainer>
+                      <Table>
+                        <TableHead>
+                          <tr>
+                            <TableHeaderCell>Feature</TableHeaderCell>
+                            <TableHeaderCell align="right">Observed</TableHeaderCell>
+                            <TableHeaderCell align="right">Baseline</TableHeaderCell>
+                            <TableHeaderCell align="right">Z-Score</TableHeaderCell>
+                            <TableHeaderCell>Tier</TableHeaderCell>
+                          </tr>
+                        </TableHead>
+                        <TableBody>
+                          {simResult.deviations.map((dev, idx) => (
+                            <TableRow key={`${dev.feature}-${idx}`}>
+                              <TableCell mono className="font-medium text-fg-primary">
+                                {dev.feature}
+                              </TableCell>
+                              <TableCell align="right" mono className="font-semibold text-accent tabular-nums">
+                                {dev.value}
+                              </TableCell>
+                              <TableCell align="right" mono className="text-fg-secondary tabular-nums">
+                                {dev.baseline_mean ?? 'N/A'}
+                              </TableCell>
+                              <TableCell align="right" mono className="font-semibold text-[var(--status-medium)] tabular-nums">
+                                {dev.z_score >= 0
+                                  ? `+${dev.z_score.toFixed(2)}σ`
+                                  : `${dev.z_score.toFixed(2)}σ`}
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={dev.anomaly_signal === 'HIGH' ? 'critical' : 'medium'}
+                                  mono
+                                  size="sm"
+                                >
+                                  {dev.anomaly_signal || 'ELEVATED'}
+                                </Badge>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-4 text-xs text-fg-secondary">
+                    <Info className="h-4 w-4 text-accent shrink-0" />
+                    <span>
+                      No extreme behavioral deviations detected. All features fall within typical baseline variance (&lt; 1.5σ).
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 font-mono space-y-1">
-                <div className="text-[10px] text-slate-400 uppercase">Events Generated</div>
-                <div className="text-2xl font-extrabold text-slate-100">
-                  {simResult.events?.length || 0}
-                </div>
-                <div className="text-[10px] text-slate-400">Total telemetry events</div>
-              </div>
-
-              <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 font-mono space-y-1">
-                <div className="text-[10px] text-slate-400 uppercase">Production Features</div>
-                <div className="text-2xl font-extrabold text-slate-100">
-                  {Object.keys(simResult.features || {}).length}
-                </div>
-                <div className="text-[10px] text-emerald-400">Exact 20-feature schema</div>
-              </div>
-            </div>
-
-            {/* Why Did the Model Flag This? (Statistical Deviations) */}
-            <div className="space-y-3 pt-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider font-mono flex items-center gap-2">
-                  <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-                  Why did the model flag this? (Empirical Feature Deviations)
+              {/* Aggregated 20-Feature Schema Summary */}
+              <div className="space-y-3 pt-2 border-t border-border-subtle">
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fg-primary">
+                  <Layers className="h-3.5 w-3.5 text-accent" />
+                  Aggregated 20-Feature Schema Summary
                 </h3>
-                <span className="text-[11px] font-mono text-slate-500">Z-score vs CERT training population mean</span>
-              </div>
-
-              {simResult.deviations?.length > 0 ? (
-                <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/60">
-                  <table className="w-full text-left font-mono text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-800 text-[10px] text-slate-400 uppercase bg-slate-900/50">
-                        <th className="py-2.5 px-4">Feature Name</th>
-                        <th className="py-2.5 px-4">Observed Value</th>
-                        <th className="py-2.5 px-4">Training Baseline Mean</th>
-                        <th className="py-2.5 px-4">Z-Score Deviation</th>
-                        <th className="py-2.5 px-4">Signal Tier</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                      {simResult.deviations.map((dev, idx) => (
-                        <tr key={idx} className="hover:bg-slate-900/40">
-                          <td className="py-2.5 px-4 font-bold text-slate-200">{dev.feature}</td>
-                          <td className="py-2.5 px-4 text-cyan-400 font-extrabold">{dev.value}</td>
-                          <td className="py-2.5 px-4 text-slate-400">{dev.baseline_mean ?? 'N/A'}</td>
-                          <td className="py-2.5 px-4 text-amber-400 font-bold">
-                            {dev.z_score >= 0 ? `+${dev.z_score.toFixed(2)}σ` : `${dev.z_score.toFixed(2)}σ`}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              dev.anomaly_signal === 'HIGH'
-                                ? 'bg-red-950/80 text-red-300 border border-red-800'
-                                : 'bg-amber-950/80 text-amber-300 border border-amber-800'
-                            }`}>
-                              {dev.anomaly_signal || 'ELEVATED'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 text-slate-400 text-xs font-mono flex items-center gap-2">
-                  <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>No extreme behavioral deviations detected. All features fall within typical baseline variance (&lt; 1.5σ).</span>
-                </div>
-              )}
-            </div>
-
-            {/* Gemini AI Incident Brief (if generated) */}
-            {incidentBrief && (
-              <div className="p-6 rounded-2xl bg-slate-950/90 border border-purple-800/80 shadow-2xl space-y-4 font-mono">
-                <div className="flex items-center justify-between pb-3 border-b border-purple-900/60">
-                  <div className="flex items-center gap-2 text-purple-300 font-bold text-sm">
-                    <Sparkles className="w-4 h-4 text-purple-400" />
-                    <span>Gemini AI Investigation Brief</span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] bg-purple-950 border border-purple-700 text-purple-300">
-                    Confidence: {incidentBrief.confidence?.toUpperCase()}
-                  </span>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <h4 className="text-[11px] uppercase tracking-wider text-purple-400 font-bold">Executive Incident Summary</h4>
-                    <p className="text-slate-300 mt-1 leading-relaxed">{incidentBrief.incident_summary}</p>
-                  </div>
-
-                  <div>
-                    <h4 className="text-[11px] uppercase tracking-wider text-purple-400 font-bold">Operational & Security Risk Analysis</h4>
-                    <p className="text-slate-300 mt-1 leading-relaxed">{incidentBrief.risk_explanation}</p>
-                  </div>
-
-                  <div>
-                    <h4 className="text-[11px] uppercase tracking-wider text-purple-400 font-bold">Chronological Behavioral Narrative</h4>
-                    <p className="text-slate-300 mt-1 leading-relaxed">{incidentBrief.behavioral_story}</p>
-                  </div>
-
-                  <div>
-                    <h4 className="text-[11px] uppercase tracking-wider text-purple-400 font-bold">Recommended SOC Investigation Steps</h4>
-                    <ul className="list-disc list-inside space-y-1 text-slate-300 mt-1">
-                      {incidentBrief.recommended_investigation_steps?.map((step, idx) => (
-                        <li key={idx}>{step}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="pt-3 border-t border-purple-950 text-[10px] text-slate-500 italic">
-                    {incidentBrief.disclaimer}
-                  </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+                  {Object.entries(simResult.features || {}).map(([key, val]) => (
+                    <div
+                      key={key}
+                      className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-3 py-2 space-y-0.5"
+                    >
+                      <div className="truncate font-mono text-[10px] text-fg-muted" title={key}>
+                        {key}
+                      </div>
+                      <div className="font-mono text-xs font-bold text-fg-primary tabular-nums">
+                        {val}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            )}
+            </CardBody>
+          </Card>
 
-            {/* Exact 20 Features Grid */}
-            <div className="space-y-3 pt-2">
-              <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider font-mono flex items-center gap-2">
-                <Layers className="w-3.5 h-3.5 text-cyan-400" />
-                Aggregated 20-Feature Schema Summary
-              </h3>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2 font-mono text-[11px]">
-                {Object.entries(simResult.features || {}).map(([key, val]) => (
-                  <div key={key} className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800/80 space-y-0.5">
-                    <div className="text-[10px] text-slate-400 truncate" title={key}>{key}</div>
-                    <div className="text-xs font-bold text-slate-100">{val}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          {(incidentBrief || isExplaining) && (
+            <AIIncidentBriefCard
+              brief={incidentBrief}
+              source={briefSource}
+              generating={isExplaining}
+              canGenerate={Boolean(simResult.alert_id)}
+              onGenerate={() => handleGenerateBrief(false)}
+              onRegenerate={() => handleGenerateBrief(true)}
+            />
+          )}
         </div>
       )}
     </div>

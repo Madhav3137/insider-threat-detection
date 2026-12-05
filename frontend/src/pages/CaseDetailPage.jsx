@@ -321,9 +321,9 @@ export default function CaseDetailPage() {
       <div className="space-y-4">
         <Link
           to="/cases"
-          className="inline-flex items-center gap-1.5 text-xs font-mono text-cyan-400 hover:text-cyan-300"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="h-4 w-4" />
           <span>Back to Cases Queue</span>
         </Link>
         <ErrorAlert message={error || `Case '${caseId}' not found.`} />
@@ -335,18 +335,22 @@ export default function CaseDetailPage() {
   const tags = caseData.tags || [];
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-6">
       {/* Live Toast */}
       {liveToast && (
-        <div className="flex items-center justify-between p-3 rounded-lg bg-cyan-950/80 border border-cyan-700/80 text-xs font-mono text-cyan-200 shadow-lg shadow-cyan-950/40">
+        <div
+          className="flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--accent-border)] bg-[var(--accent-tint)] px-3.5 py-2.5 text-xs font-medium text-fg-primary"
+          style={{ boxShadow: 'var(--shadow-card)' }}
+        >
           <div className="flex items-center gap-2">
-            <Radio className="w-4 h-4 text-cyan-400 animate-pulse" />
+            <Radio className="h-4 w-4 text-accent animate-pulse" />
             <span>{liveToast}</span>
           </div>
           <button
             type="button"
             onClick={() => setLiveToast(null)}
-            className="text-cyan-400 hover:text-cyan-200 text-xs"
+            className="text-accent hover:opacity-80 text-xs font-mono px-1"
+            aria-label="Dismiss notification"
           >
             ✕
           </button>
@@ -365,33 +369,36 @@ export default function CaseDetailPage() {
         {/* Left Column (2 Cols on Desktop) */}
         <div className="lg:col-span-2 space-y-6">
           {/* Case Scope & Summary */}
-          <div className="bg-[#0d1322] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div
+            className="rounded-[var(--radius-lg)] border border-border-subtle bg-surface p-5 sm:p-6 space-y-4"
+            style={{ boxShadow: 'var(--shadow-card)' }}
+          >
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-mono font-bold text-slate-100 uppercase tracking-wider">
-                  Case Scope & Background
+                <FileText className="h-4 w-4 text-accent" />
+                <h3 className="text-sm font-semibold text-fg-primary">
+                  Case Scope &amp; Background
                 </h3>
               </div>
-              <span className="text-[10px] font-mono text-slate-500">Incident Dossier</span>
+              <span className="text-[11px] font-mono text-fg-muted">Incident Dossier</span>
             </div>
 
             {/* Description */}
-            <div className="space-y-1">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-muted block">
                 Incident Description
               </span>
-              <p className="text-xs text-slate-300 font-sans leading-relaxed whitespace-pre-wrap">
+              <p className="text-xs text-fg-secondary leading-relaxed whitespace-pre-wrap">
                 {caseData.description || 'No background description provided.'}
               </p>
             </div>
 
             {/* Affected Users & Tags Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-800/80">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-border-subtle">
               {/* Affected Users */}
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-mono font-semibold text-slate-400">
-                  <Users className="w-3.5 h-3.5 text-cyan-400" />
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-fg-secondary">
+                  <Users className="h-3.5 w-3.5 text-accent" />
                   <span>Monitored Personnel Involved</span>
                 </div>
                 {affectedUsers.length > 0 ? (
@@ -400,23 +407,23 @@ export default function CaseDetailPage() {
                       <Link
                         key={u}
                         to={`/users/${u}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-cyan-800 text-cyan-300 font-mono text-xs transition-colors"
+                        className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-border-subtle bg-surface-secondary px-2 py-0.5 font-mono text-xs text-accent hover:border-[var(--accent-border)] transition-colors"
                         title={`View behavioral profile for ${u}`}
                       >
-                        <User className="w-3 h-3 opacity-60" />
+                        <User className="h-3 w-3 opacity-70" />
                         <span>{u}</span>
                       </Link>
                     ))}
                   </div>
                 ) : (
-                  <span className="text-xs font-mono text-slate-500">No personnel specified</span>
+                  <span className="text-xs text-fg-muted">No personnel specified</span>
                 )}
               </div>
 
               {/* Categorization Tags */}
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-mono font-semibold text-slate-400">
-                  <Tag className="w-3.5 h-3.5 text-cyan-400" />
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-fg-secondary">
+                  <Tag className="h-3.5 w-3.5 text-accent" />
                   <span>Investigation Tags</span>
                 </div>
                 {tags.length > 0 ? (
@@ -424,14 +431,14 @@ export default function CaseDetailPage() {
                     {tags.map((t) => (
                       <span
                         key={t}
-                        className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400 font-mono text-xs"
+                        className="rounded-[var(--radius-sm)] border border-border-subtle bg-surface-secondary px-2 py-0.5 font-mono text-xs text-fg-secondary"
                       >
                         #{t}
                       </span>
                     ))}
                   </div>
                 ) : (
-                  <span className="text-xs font-mono text-slate-500">No tags assigned</span>
+                  <span className="text-xs text-fg-muted">No tags assigned</span>
                 )}
               </div>
             </div>
@@ -480,36 +487,43 @@ export default function CaseDetailPage() {
 
           {/* Resolution Finding Dossier (If Resolved or Closed) */}
           {caseData.resolution && (
-            <div className="bg-[#0d1322] border border-emerald-900/60 rounded-xl p-5 sm:p-6 shadow-xl space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div
+              className="rounded-[var(--radius-lg)] border border-[var(--status-low-border)] bg-surface p-5 sm:p-6 space-y-3"
+              style={{ boxShadow: 'var(--shadow-card)' }}
+            >
+              <div className="flex items-center justify-between border-b border-border-subtle pb-3">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <h3 className="text-sm font-mono font-bold text-slate-100 uppercase tracking-wider">
+                  <CheckCircle2 className="h-4 w-4 text-[var(--status-low)]" />
+                  <h3 className="text-sm font-semibold text-fg-primary">
                     Authoritative Analyst Resolution
                   </h3>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 text-[11px] font-mono font-bold text-emerald-300">
+                <span className="rounded-[var(--radius-sm)] border border-[var(--status-low-border)] bg-[var(--status-low-bg)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--status-low)]">
                   {caseData.resolution.resolution_type}
                 </span>
               </div>
 
               <div className="space-y-1">
-                <span className="text-[11px] font-mono text-slate-500 uppercase">Finding Statement:</span>
-                <p className="text-xs text-slate-200 font-sans leading-relaxed">
+                <span className="text-[11px] font-semibold uppercase text-fg-muted">
+                  Finding Statement
+                </span>
+                <p className="text-xs text-fg-primary leading-relaxed">
                   {caseData.resolution.summary}
                 </p>
               </div>
 
               {caseData.resolution.notes && (
-                <div className="space-y-1 pt-2 border-t border-slate-850">
-                  <span className="text-[11px] font-mono text-slate-500 uppercase">Action References:</span>
-                  <p className="text-xs text-slate-400 font-mono">{caseData.resolution.notes}</p>
+                <div className="space-y-1 pt-2 border-t border-border-subtle">
+                  <span className="text-[11px] font-semibold uppercase text-fg-muted">
+                    Action References
+                  </span>
+                  <p className="font-mono text-xs text-fg-secondary">{caseData.resolution.notes}</p>
                 </div>
               )}
 
-              <div className="text-[11px] font-mono text-slate-500 pt-1">
+              <div className="pt-1 font-mono text-[11px] text-fg-muted">
                 Resolved by{' '}
-                <span className="text-slate-300">
+                <span className="text-fg-primary font-medium">
                   {caseData.resolution.resolved_by?.name || caseData.resolution.resolved_by?.email}
                 </span>{' '}
                 on {new Date(caseData.resolution.resolved_at).toLocaleString()}
@@ -553,38 +567,43 @@ export default function CaseDetailPage() {
 
       {/* Close Case Confirmation Modal */}
       {showCloseModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+          style={{ backgroundColor: 'var(--bg-overlay)' }}
+          onClick={() => setShowCloseModal(false)}
+        >
           <div
-            className="w-full max-w-md bg-[#0d1322] border border-slate-700/80 rounded-xl shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md rounded-[var(--radius-lg)] border border-border-strong bg-surface p-6 space-y-4"
+            style={{ boxShadow: 'var(--shadow-popover)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300">
-                <Archive className="w-5 h-5" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary text-fg-secondary">
+                <Archive className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-sm font-mono font-bold text-slate-100 uppercase">
+                <h3 className="text-sm font-semibold text-fg-primary">
                   Close Investigation Case?
                 </h3>
-                <p className="text-xs text-slate-400 font-mono">Case {caseId}</p>
+                <p className="font-mono text-xs text-fg-muted">Case {caseId}</p>
               </div>
             </div>
 
-            <p className="text-xs text-slate-300 font-sans leading-relaxed">
+            <p className="text-xs text-fg-secondary leading-relaxed">
               Closed cases remain permanently preserved as historical SOC records. You may reopen this case at any time if subsequent anomalous telemetry emerges.
             </p>
 
             {actionError && (
-              <div className="p-2.5 rounded bg-red-950/60 border border-red-800 text-xs font-mono text-red-300">
+              <div className="rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] p-2.5 text-xs text-[var(--status-critical)]">
                 {actionError}
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-border-subtle">
               <button
                 type="button"
                 onClick={() => setShowCloseModal(false)}
-                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono"
+                className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-4 py-2 text-xs font-medium text-fg-primary hover:bg-surface-elevated transition-colors"
               >
                 Cancel
               </button>
@@ -592,7 +611,7 @@ export default function CaseDetailPage() {
                 type="button"
                 disabled={actionLoading}
                 onClick={handleCloseCase}
-                className="px-5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-mono font-bold disabled:opacity-50"
+                className="rounded-[var(--radius-md)] bg-accent hover:bg-accent-hover px-4 py-2 text-xs font-semibold text-accent-contrast disabled:opacity-50 transition-colors"
               >
                 {actionLoading ? 'Closing...' : 'Confirm Case Closure'}
               </button>
@@ -603,37 +622,42 @@ export default function CaseDetailPage() {
 
       {/* Reopen Case Modal */}
       {showReopenModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+          style={{ backgroundColor: 'var(--bg-overlay)' }}
+          onClick={() => setShowReopenModal(false)}
+        >
           <div
-            className="w-full max-w-md bg-[#0d1322] border border-slate-700/80 rounded-xl shadow-2xl p-6 space-y-4"
+            className="w-full max-w-md rounded-[var(--radius-lg)] border border-border-strong bg-surface p-6 space-y-4"
+            style={{ boxShadow: 'var(--shadow-popover)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                <RotateCcw className="w-5 h-5" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] border border-[var(--status-medium-border)] bg-[var(--status-medium-bg)] text-[var(--status-medium)]">
+                <RotateCcw className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-sm font-mono font-bold text-slate-100 uppercase">
+                <h3 className="text-sm font-semibold text-fg-primary">
                   Reopen Incident Case
                 </h3>
-                <p className="text-xs text-slate-400 font-mono">Case {caseId}</p>
+                <p className="font-mono text-xs text-fg-muted">Case {caseId}</p>
               </div>
             </div>
 
-            <p className="text-xs text-slate-400 font-sans leading-relaxed">
-              Reopening will return the case to <span className="font-bold text-blue-400">INVESTIGATING</span> status. A documented reason is required for SOC audit compliance.
+            <p className="text-xs text-fg-secondary leading-relaxed">
+              Reopening will return the case to <strong className="text-accent">INVESTIGATING</strong> status. A documented reason is required for SOC audit compliance.
             </p>
 
             {actionError && (
-              <div className="p-2.5 rounded bg-red-950/60 border border-red-800 text-xs font-mono text-red-300">
+              <div className="rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] p-2.5 text-xs text-[var(--status-critical)]">
                 {actionError}
               </div>
             )}
 
             <form onSubmit={handleReopenCase} className="space-y-4">
               <div>
-                <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-                  Audit Reason for Reopening <span className="text-cyan-400">*</span>
+                <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+                  Audit Reason for Reopening *
                 </label>
                 <textarea
                   rows={3}
@@ -641,22 +665,22 @@ export default function CaseDetailPage() {
                   onChange={(e) => setReopenReason(e.target.value)}
                   placeholder="e.g., Subsequent telemetry received showing lateral movement from monitored user workstation."
                   required
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                  className="w-full rounded-[var(--radius-md)] border border-border-subtle bg-app p-3 text-xs text-fg-primary placeholder:text-fg-muted focus:border-accent focus:outline-none transition-colors"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-border-subtle">
                 <button
                   type="button"
                   onClick={() => setShowReopenModal(false)}
-                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono"
+                  className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary px-4 py-2 text-xs font-medium text-fg-primary hover:bg-surface-elevated transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={actionLoading}
-                  className="px-5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-mono font-bold disabled:opacity-50"
+                  className="rounded-[var(--radius-md)] bg-accent hover:bg-accent-hover px-4 py-2 text-xs font-semibold text-accent-contrast disabled:opacity-50 transition-colors"
                 >
                   {actionLoading ? 'Reopening...' : 'Reopen Case'}
                 </button>

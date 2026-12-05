@@ -629,3 +629,161 @@ def test_25_risk_score_formula_exact_bounds():
     score, tier, comp = user_analytics_service.calculate_risk_score(many_alerts, big_dev)
     assert score <= 100.0
     assert tier == "CRITICAL"
+
+
+# -----------------------------------------------------------------------------
+# Test 26: Unified Risk Deviation Helper Handles Strongest Evidence & Safe Fallbacks
+# -----------------------------------------------------------------------------
+
+def test_26_shared_deviation_calculation_uses_strongest_evidence():
+    # Historical alert deviation stronger than current deviations -> uses alert evidence
+    alerts_with_peak_dev = [
+        {
+            "severity": "CRITICAL",
+            "anomaly_score": 99.19,
+            "date": "2011-04-02",
+            "behavioral_deviations": [{"feature": "weekend_login_count", "z_score": 11.1}],
+        },
+        {
+            "severity": "HIGH",
+            "anomaly_score": 86.56,
+            "date": "2011-04-29",
+            "behavioral_deviations": [{"feature": "files_copied", "z_score": 2.0}],
+        },
+    ]
+    mild_current_devs = [{"feature": "large_email_count", "z_score": 1.68}]
+
+    assert user_analytics_service.compute_max_deviation_z(alerts_with_peak_dev, mild_current_devs) == 11.1
+    score_both, _, comp_both = user_analytics_service.calculate_risk_score(alerts_with_peak_dev, mild_current_devs)
+    score_alerts_only, _, comp_alerts = user_analytics_service.calculate_risk_score(alerts_with_peak_dev)
+    assert score_both == score_alerts_only
+    assert comp_both["deviation"] == 15.0
+    assert comp_alerts["deviation"] == 15.0
+
+    # Current observation deviation stronger than alert deviation -> uses current evidence
+    mild_alert = [{"severity": "MEDIUM", "anomaly_score": 55.0, "date": "2011-04-29", "behavioral_deviations": []}]
+    strong_current = [{"feature": "usb_connect_count", "z_score": 5.2}]
+    assert user_analytics_service.compute_max_deviation_z(mild_alert, strong_current) == 5.2
+    _, _, comp_curr = user_analytics_service.calculate_risk_score(mild_alert, strong_current)
+    assert comp_curr["deviation"] == 13.0
+
+    # Malformed / NaN / missing deviation data handled safely without crashing
+    malformed_alerts = [{"severity": "LOW", "anomaly_score": 30.0, "date": "2011-04-01", "behavioral_deviations": [None, {"z_score": "bad"}, {"z_score": float("nan")}]}]
+    assert user_analytics_service.compute_max_deviation_z(malformed_alerts, [None, {"z_score": None}]) == 0.0
+    score_safe, _, comp_safe = user_analytics_service.calculate_risk_score(malformed_alerts, [])
+    assert score_safe > 0.0
+    assert comp_safe["deviation"] == 5.0
+
+
+# -----------------------------------------------------------------------------
+# Test 27: Directory & Profile Composite Risk Index and Peak ML Score Parity
+# -----------------------------------------------------------------------------
+
+def test_27_directory_and_profile_risk_and_peak_score_parity():
+    from app.db.database import db_manager
+
+    headers = {"Authorization": f"Bearer {get_analyst_token()}"}
+    test_uid = "CONSIST_PARITY_USR"
+
+    with TestClient(app) as client:
+        try:
+            # Seed deterministic multi-alert history where peak alert (99.19) != latest alert (86.56)
+            seeded_alerts = [
+                {
+                    "alert_id": "ALT_CONSIST_PEAK",
+                    "user_id": test_uid,
+                    "date": "2011-04-02",
+                    "anomaly_score": 99.19,
+                    "severity": "CRITICAL",
+                    "status": "OPEN",
+                    "is_anomaly": True,
+                    "is_simulated": False,
+                    "source": "CERT_INGESTION",
+                    "behavioral_deviations": [{"feature": "weekend_login_count", "z_score": 11.1}],
+                    "features": {"login_count": 5},
+                },
+                {
+                    "alert_id": "ALT_CONSIST_LATEST",
+                    "user_id": test_uid,
+                    "date": "2011-04-29",
+                    "anomaly_score": 86.56,
+                    "severity": "HIGH",
+                    "status": "OPEN",
+                    "is_anomaly": True,
+                    "is_simulated": False,
+                    "source": "CERT_INGESTION",
+                    "behavioral_deviations": [{"feature": "files_copied", "z_score": 1.6}],
+                    "features": {"login_count": 3},
+                },
+            ]
+            # Insert directly via pymongo into active test DB
+            import pymongo
+            from app.core.config import settings
+            mc = pymongo.MongoClient(settings.MONGODB_URI)
+            tdb = mc[settings.MONGODB_DATABASE]
+            tdb["anomaly_alerts"].insert_many(seeded_alerts)
+            mc.close()
+
+            dir_res = client.get(f"/api/v1/users/analytics?search={test_uid}&source=ALL", headers=headers)
+            assert dir_res.status_code == 200
+            dir_items = [item for item in dir_res.json()["items"] if item["user_id"] == test_uid]
+            assert len(dir_items) == 1
+            dir_item = dir_items[0]
+
+            prof_res = client.get(f"/api/v1/users/{test_uid}", headers=headers)
+            assert prof_res.status_code == 200
+            profile = prof_res.json()
+
+            # Composite risk index must match across Directory and Profile
+            assert dir_item["risk_score"] == profile["risk_score"]
+            assert dir_item["risk_level"] == profile["risk_level"]
+
+            # Peak ML anomaly score must equal historical max (99.19), while latest stays 86.56
+            assert profile["peak_anomaly_score"] == 99.19
+            assert dir_item["peak_anomaly_score"] == 99.19
+            assert profile["latest_anomaly_score"] == 86.56
+
+            # Also verify DLM0051 parity between Directory and Profile endpoints
+            dlm_dir = client.get("/api/v1/users/analytics?search=DLM0051", headers=headers).json()["items"][0]
+            dlm_prof = client.get("/api/v1/users/DLM0051", headers=headers).json()
+            assert dlm_dir["risk_score"] == dlm_prof["risk_score"]
+            if dlm_dir["total_alerts"] > 0:
+                assert dlm_prof["peak_anomaly_score"] == dlm_dir["peak_anomaly_score"]
+        finally:
+            import pymongo
+            from app.core.config import settings
+            mc = pymongo.MongoClient(settings.MONGODB_URI)
+            mc[settings.MONGODB_DATABASE]["anomaly_alerts"].delete_many({"user_id": test_uid})
+            mc.close()
+
+
+# -----------------------------------------------------------------------------
+# Test 28: Users Without Alerts & Non-Alert Dates in Longitudinal Risk Trend
+# -----------------------------------------------------------------------------
+
+def test_28_no_alerts_and_non_alert_dates_in_risk_trend():
+    headers = {"Authorization": f"Bearer {get_analyst_token()}"}
+
+    with TestClient(app) as client:
+        # 1. Pick a CERT user with 0 alerts from the directory
+        dir_res = client.get("/api/v1/users/analytics?risk_level=LOW&limit=10", headers=headers).json()
+        zero_alert_users = [u for u in dir_res["items"] if u["total_alerts"] == 0]
+        if zero_alert_users:
+            uid = zero_alert_users[0]["user_id"]
+            prof = client.get(f"/api/v1/users/{uid}", headers=headers).json()
+            assert prof["risk_score"] == 0.0
+            assert prof["peak_anomaly_score"] is None
+            assert prof["latest_anomaly_score"] is None
+            assert prof["total_alerts"] == 0
+
+        # 2. Verify longitudinal risk-trend keeps non-alert dates visible with anomaly_score=None
+        trend_res = client.get("/api/v1/users/DLM0051/risk-trend?window=30d", headers=headers)
+        assert trend_res.status_code == 200
+        pts = trend_res.json()["trend"]
+        assert len(pts) > 0
+        non_alert_pts = [p for p in pts if p["alert_count"] == 0]
+        assert len(non_alert_pts) > 0
+        for p in non_alert_pts:
+            assert p["anomaly_score"] is None
+            assert isinstance(p["risk_score"], (int, float))
+            assert p["risk_score"] >= 0.0

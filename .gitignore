@@ -42,6 +42,8 @@ frontend/node_modules/
 frontend/node_modules.nosync/
 frontend/dist/
 frontend/.vite/
+frontend/.vite.nosync/
+.vite.nosync/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

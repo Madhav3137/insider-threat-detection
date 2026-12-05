@@ -1,6 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { X, Plus, AlertTriangle, Check } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, AlertTriangle } from 'lucide-react';
 import { createCase } from '../../services/api';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
+import { Input, Select } from '../ui/Input';
 
 export default function CaseCreateModal({ isOpen, onClose, onSuccess }) {
   const [title, setTitle] = useState('');
@@ -11,18 +14,6 @@ export default function CaseCreateModal({ isOpen, onClose, onSuccess }) {
   const [tags, setTags] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -65,162 +56,91 @@ export default function CaseCreateModal({ isOpen, onClose, onSuccess }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-      <div
-        className="w-full max-w-xl bg-[#0d1322] border border-slate-700/80 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400">
-              <Plus className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-mono font-bold text-slate-100 uppercase tracking-wide">
-                Initiate New Investigation Case
-              </h2>
-              <p className="text-[11px] text-slate-400 font-mono">
-                Log a tracked security incident in SentinelAI SOC
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Error Alert */}
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Initiate New Investigation Case"
+      subtitle="Log a tracked security incident in SentinelAI SOC"
+      size="lg"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
-          <div className="mx-6 mt-4 p-3 rounded-lg bg-red-950/60 border border-red-800/80 text-xs font-mono text-red-300 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-3 py-2.5 text-xs text-[var(--status-critical)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
-          {/* Title */}
-          <div>
-            <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-              Case Title <span className="text-cyan-400">*</span>
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Abnormal Nocturnal File Exfiltration — FIN-USER"
-              required
-              className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-            />
-          </div>
+        <Input
+          label="Case Title *"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="e.g., Abnormal Nocturnal File Exfiltration — FIN-USER"
+          required
+        />
 
-          {/* Description */}
-          <div>
-            <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-              Initial Case Description / Summary
-            </label>
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Provide background telemetry observations or justification for escalating..."
-              className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-            />
-          </div>
+        <div>
+          <label className="block text-xs font-medium text-fg-secondary mb-1.5">
+            Initial Case Description / Summary
+          </label>
+          <textarea
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Provide background telemetry observations or justification for escalating..."
+            className="w-full rounded-[var(--radius-md)] border border-border-subtle bg-app px-3 py-2 text-xs text-fg-primary placeholder:text-fg-muted focus:border-accent focus:outline-none transition-colors"
+          />
+        </div>
 
-          {/* Severity & Priority Grid */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-                Severity Level
-              </label>
-              <select
-                value={severity}
-                onChange={(e) => setSeverity(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
-              >
-                <option value="CRITICAL">CRITICAL</option>
-                <option value="HIGH">HIGH</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="LOW">LOW</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-                Incident Priority
-              </label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
-              >
-                <option value="CRITICAL">CRITICAL (Urgent / P1)</option>
-                <option value="HIGH">HIGH (P2)</option>
-                <option value="MEDIUM">MEDIUM (P3)</option>
-                <option value="LOW">LOW (P4)</option>
-              </select>
-            </div>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Select
+            label="Severity Level"
+            value={severity}
+            onChange={(e) => setSeverity(e.target.value)}
+          >
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+          </Select>
 
-          {/* Affected Users */}
-          <div>
-            <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-              Affected Monitored User IDs (comma-separated)
-            </label>
-            <input
-              type="text"
-              value={affectedUsers}
-              onChange={(e) => setAffectedUsers(e.target.value)}
-              placeholder="e.g., CERT_USER_01, DLM0051"
-              className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-            />
-          </div>
+          <Select
+            label="Incident Priority"
+            value={priority}
+            onChange={(e) => setPriority(e.target.value)}
+          >
+            <option value="CRITICAL">CRITICAL (Urgent / P1)</option>
+            <option value="HIGH">HIGH (P2)</option>
+            <option value="MEDIUM">MEDIUM (P3)</option>
+            <option value="LOW">LOW (P4)</option>
+          </Select>
+        </div>
 
-          {/* Tags */}
-          <div>
-            <label className="block text-xs font-mono font-semibold text-slate-300 mb-1">
-              Categorization Tags (comma-separated)
-            </label>
-            <input
-              type="text"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              placeholder="e.g., usb-leak, after-hours, privileged-access"
-              className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-            />
-          </div>
+        <Input
+          label="Affected Monitored User IDs (comma-separated)"
+          mono
+          value={affectedUsers}
+          onChange={(e) => setAffectedUsers(e.target.value)}
+          placeholder="e.g., CERT_USER_01, DLM0051"
+        />
 
-          {/* Modal Footer */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono font-medium transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold shadow-lg shadow-cyan-600/20 disabled:opacity-50 transition-all cursor-pointer"
-            >
-              {loading ? (
-                <span>Creating Incident...</span>
-              ) : (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Create Incident Case</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <Input
+          label="Categorization Tags (comma-separated)"
+          mono
+          value={tags}
+          onChange={(e) => setTags(e.target.value)}
+          placeholder="e.g., usb-leak, after-hours, privileged-access"
+        />
+
+        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-border-subtle">
+          <Button type="button" variant="secondary" size="md" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" size="md" icon={Check} loading={loading}>
+            {loading ? 'Creating Incident...' : 'Create Incident Case'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

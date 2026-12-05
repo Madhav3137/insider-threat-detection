@@ -13,60 +13,53 @@ import {
   Clock,
   User,
 } from 'lucide-react';
+import { Card, CardHeader, CardBody } from '../ui/Card';
+import { Badge } from '../ui/Badge';
 
 const EVENT_CONFIG = {
   CASE_CREATED: {
     icon: FolderPlus,
-    color: 'text-cyan-400',
-    bg: 'bg-cyan-500/20 border-cyan-500/40',
+    colorVar: 'var(--accent)',
     label: 'Case Created',
   },
   STATUS_CHANGE: {
     icon: Play,
-    color: 'text-blue-400',
-    bg: 'bg-blue-500/20 border-blue-500/40',
+    colorVar: 'var(--status-info)',
     label: 'Status Transition',
   },
   ASSIGNMENT: {
     icon: UserCheck,
-    color: 'text-indigo-400',
-    bg: 'bg-indigo-500/20 border-indigo-500/40',
+    colorVar: 'var(--accent)',
     label: 'Case Assigned',
   },
   NOTE_ADDED: {
     icon: MessageSquare,
-    color: 'text-emerald-400',
-    bg: 'bg-emerald-500/20 border-emerald-500/40',
+    colorVar: 'var(--status-low)',
     label: 'Analyst Note',
   },
   ALERT_LINKED: {
     icon: LinkIcon,
-    color: 'text-amber-400',
-    bg: 'bg-amber-500/20 border-amber-500/40',
+    colorVar: 'var(--status-medium)',
     label: 'Alert Associated',
   },
   ALERT_UNLINKED: {
     icon: Unlink,
-    color: 'text-orange-400',
-    bg: 'bg-orange-500/20 border-orange-500/40',
+    colorVar: 'var(--status-high)',
     label: 'Alert Unlinked',
   },
   RESOLUTION: {
     icon: CheckCircle2,
-    color: 'text-violet-400',
-    bg: 'bg-violet-500/20 border-violet-500/40',
+    colorVar: 'var(--status-low)',
     label: 'Incident Resolved',
   },
   CASE_CLOSED: {
     icon: Archive,
-    color: 'text-slate-400',
-    bg: 'bg-slate-700/30 border-slate-600/50',
+    colorVar: 'var(--text-muted)',
     label: 'Case Closed',
   },
   CASE_REOPENED: {
     icon: RotateCcw,
-    color: 'text-rose-400',
-    bg: 'bg-rose-500/20 border-rose-500/40',
+    colorVar: 'var(--status-high)',
     label: 'Case Reopened',
   },
 };
@@ -98,7 +91,7 @@ function getEventDescription(event) {
     case 'ASSIGNMENT':
       return `Case assigned to analyst ${meta.assigned_to_name || meta.assigned_to_user_id || 'analyst'}${meta.notes ? ` ("${meta.notes}")` : ''}.`;
     case 'NOTE_ADDED':
-      return `Analyst recorded an investigation finding.`;
+      return 'Analyst recorded an investigation finding.';
     case 'ALERT_LINKED':
       return `Associated anomaly alert ${meta.alert_id || ''} with case.`;
     case 'ALERT_UNLINKED':
@@ -106,7 +99,7 @@ function getEventDescription(event) {
     case 'RESOLUTION':
       return `Incident formally resolved as ${meta.resolution_type || 'FINDING'}: "${meta.summary || ''}".`;
     case 'CASE_CLOSED':
-      return `Investigation completed and formally closed. Historical record archived.`;
+      return 'Investigation completed and formally closed. Historical record archived.';
     case 'CASE_REOPENED':
       return `Case reopened back to active investigation: "${meta.reason || 'New telemetry received'}".`;
     default:
@@ -117,73 +110,74 @@ function getEventDescription(event) {
 export default function CaseTimeline({ timeline = [] }) {
   if (!timeline || timeline.length === 0) {
     return (
-      <div className="bg-[#0d1322] border border-slate-800 rounded-xl p-6 shadow-xl text-center text-slate-500 text-xs font-mono">
-        No investigation activity recorded.
-      </div>
+      <Card>
+        <CardHeader title="Audit Timeline" icon={History} />
+        <CardBody className="py-8 text-center text-xs text-fg-muted">
+          No investigation activity recorded.
+        </CardBody>
+      </Card>
     );
   }
 
-  // Render chronological (newest first or chronological based on timestamp)
   const events = [...timeline].reverse();
 
   return (
-    <div className="bg-[#0d1322] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-xl space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2">
-          <History className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-sm font-mono font-bold text-slate-100 uppercase tracking-wider">
-            Audit Timeline
-          </h3>
-          <span className="px-2 py-0.5 rounded-full bg-slate-800 text-[10px] font-mono text-slate-400">
+    <Card>
+      <CardHeader
+        title="Audit Timeline"
+        subtitle="Live SOC Log"
+        icon={History}
+        actions={
+          <Badge variant="neutral" mono size="sm">
             {timeline.length} events
-          </span>
-        </div>
-        <span className="text-[10px] font-mono text-slate-500">Live SOC Log</span>
-      </div>
+          </Badge>
+        }
+      />
+      <CardBody>
+        <div className="relative pl-6 space-y-5 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-px before:bg-border-subtle">
+          {events.map((ev, index) => {
+            const evType = ev.event_type || ev.action || 'CASE_CREATED';
+            const config = EVENT_CONFIG[evType] || EVENT_CONFIG.CASE_CREATED;
+            const Icon = config.icon;
+            const actorName = ev.performed_by?.name || ev.performed_by?.email || 'SOC System';
 
-      {/* Vertical Timeline */}
-      <div className="relative pl-6 space-y-6 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-800">
-        {events.map((ev, index) => {
-          const evType = ev.event_type || ev.action || 'CASE_CREATED';
-          const config = EVENT_CONFIG[evType] || EVENT_CONFIG.CASE_CREATED;
-          const Icon = config.icon;
-          const actorName = ev.performed_by?.name || ev.performed_by?.email || 'SOC System';
+            return (
+              <div key={ev.event_id || `${evType}-${index}`} className="relative">
+                <div
+                  className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-border-strong bg-surface"
+                  style={{ color: config.colorVar }}
+                >
+                  <Icon className="h-2.5 w-2.5" />
+                </div>
 
-          return (
-            <div key={ev.event_id || `${evType}-${index}`} className="relative group">
-              {/* Event node */}
-              <div
-                className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border flex items-center justify-center ${config.bg} shadow-sm`}
-              >
-                <Icon className={`w-2.5 h-2.5 ${config.color}`} />
-              </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-semibold"
+                      style={{ color: config.colorVar }}
+                    >
+                      {config.label}
+                    </span>
+                    <div className="flex items-center gap-1 font-mono text-[11px] text-fg-muted tabular-nums">
+                      <Clock className="h-3 w-3" />
+                      <span>{formatTimelineTime(ev.timestamp)}</span>
+                    </div>
+                  </div>
 
-              {/* Event content */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className={`text-xs font-mono font-bold ${config.color}`}>
-                    {config.label}
-                  </span>
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500">
-                    <Clock className="w-3 h-3" />
-                    <span>{formatTimelineTime(ev.timestamp)}</span>
+                  <p className="text-xs text-fg-secondary leading-relaxed">
+                    {getEventDescription(ev)}
+                  </p>
+
+                  <div className="flex items-center gap-1 text-[11px] text-fg-muted pt-0.5">
+                    <User className="h-3 w-3" />
+                    <span>By: {actorName}</span>
                   </div>
                 </div>
-
-                <p className="text-xs text-slate-300 font-sans leading-relaxed">
-                  {getEventDescription(ev)}
-                </p>
-
-                <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500 pt-0.5">
-                  <User className="w-2.5 h-2.5" />
-                  <span>By: {actorName}</span>
-                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+            );
+          })}
+        </div>
+      </CardBody>
+    </Card>
   );
 }

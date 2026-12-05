@@ -109,5 +109,15 @@ async def root_health():
 
 
 if __name__ == "__main__":
+    from pathlib import Path
     import uvicorn
-    uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)
+
+    backend_app_dir = str(Path(__file__).resolve().parent)
+    uvicorn.run(
+        "app.main:app",
+        host=settings.HOST,
+        port=settings.PORT,
+        reload=settings.DEBUG,
+        reload_dirs=[backend_app_dir] if settings.DEBUG else None,
+        reload_excludes=["*.pyc", "*.pyo", "__pycache__", "*.log"] if settings.DEBUG else None,
+    )
