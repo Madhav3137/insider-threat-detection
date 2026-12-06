@@ -12,6 +12,23 @@ import pymongo
 logger = logging.getLogger("insider_threat.db")
 
 
+def sanitize_mongodb_uri(uri: Optional[str]) -> str:
+    """Returns a log-safe MongoDB target string with credentials and query params redacted."""
+    if not uri or not isinstance(uri, str):
+        return "<unconfigured>"
+    trimmed = uri.strip()
+    if "://" not in trimmed:
+        return "<redacted-mongodb-uri>"
+    scheme, rest = trimmed.split("://", 1)
+    authority, _, _ = rest.partition("/")
+    if "@" in authority:
+        _, host_part = authority.rsplit("@", 1)
+        safe_authority = f"***@{host_part}"
+    else:
+        safe_authority = authority
+    return f"{scheme}://{safe_authority}"
+
+
 class DatabaseManager:
     """Async MongoDB Connection and Lifecycle Manager."""
 
@@ -25,18 +42,19 @@ class DatabaseManager:
         
         Gracefully handles offline or unreachable database without crashing.
         """
+        safe_uri = sanitize_mongodb_uri(uri)
         try:
-            logger.info("Attempting connection to MongoDB at %s...", uri)
+            logger.info("Attempting connection to MongoDB (%s, db=%s)...", safe_uri, db_name)
             self.client = AsyncIOMotorClient(
                 uri,
-                serverSelectionTimeoutMS=2000,
-                connectTimeoutMS=2000,
+                serverSelectionTimeoutMS=10000,
+                connectTimeoutMS=10000,
             )
             # Ping database to confirm connection
             await self.client.admin.command("ping")
             self.db = self.client[db_name]
             self.is_ready = True
-            logger.info("Successfully connected to MongoDB database: %s", db_name)
+            logger.info("Successfully connected to MongoDB database: %s (%s)", db_name, safe_uri)
 
             # Initialize collections and indexes
             await self._initialize_indexes()
@@ -45,9 +63,11 @@ class DatabaseManager:
             self.is_ready = False
             self.client = None
             self.db = None
+            safe_err = str(e).replace(uri, safe_uri) if uri else str(e)
             logger.warning(
-                "MongoDB is unavailable (%s). Application will run in degraded/mock mode.",
-                str(e),
+                "MongoDB is unavailable (%s: %s). Application will run in degraded/mock mode.",
+                safe_uri,
+                safe_err,
             )
             return False
 
@@ -89,9 +109,28 @@ class DatabaseManager:
                 name="uniq_user_day_features",
             )
 
-            # 4. users index
+            # 4. users indexes
             users_col = self.db["users"]
             await users_col.create_index([("user_id", pymongo.ASCENDING)], unique=True, name="uniq_user_id")
+            await users_col.create_index([("email", pymongo.ASCENDING)], unique=True, name="uniq_user_email")
+
+            # 4b. email_verifications indexes (OTP verification)
+            otp_col = self.db["email_verifications"]
+            await otp_col.create_index(
+                [("email", pymongo.ASCENDING)],
+                unique=True,
+                name="uniq_email_verification_email",
+            )
+            await otp_col.create_index([("expires_at", pymongo.ASCENDING)], name="idx_email_verification_expires")
+
+            # 4c. revoked_tokens & security_audit_logs indexes
+            revoked_col = self.db["revoked_tokens"]
+            await revoked_col.create_index([("jti", pymongo.ASCENDING)], name="idx_revoked_jti")
+            await revoked_col.create_index([("user_id", pymongo.ASCENDING)], name="idx_revoked_user_id")
+
+            audit_col = self.db["security_audit_logs"]
+            await audit_col.create_index([("timestamp", pymongo.DESCENDING)], name="idx_audit_timestamp")
+            await audit_col.create_index([("event_type", pymongo.ASCENDING)], name="idx_audit_event_type")
 
             # 5. ingestion_jobs indexes
             ingestion_col = self.db["ingestion_jobs"]
@@ -167,4 +206,4 @@ class DatabaseManager:
 
 db_manager = DatabaseManager()
 
-__all__ = ["DatabaseManager", "db_manager"]
+__all__ = ["DatabaseManager", "db_manager", "sanitize_mongodb_uri"]

@@ -24,7 +24,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core.config import settings
 from app.core.security import hash_password
-from app.db.database import db_manager
+from app.db.database import db_manager, sanitize_mongodb_uri
 from app.db.repositories import user_repository
 
 logging.basicConfig(
@@ -42,7 +42,10 @@ async def bootstrap_admin(name: str, email: str, password: str, force_rotate: bo
 
     connected = await db_manager.connect(settings.MONGODB_URI, settings.MONGODB_DATABASE)
     if not connected:
-        logger.error("Could not connect to MongoDB at %s. Please check if MongoDB is running.", settings.MONGODB_URI)
+        logger.error(
+            "Could not connect to MongoDB (%s). Please check if MongoDB is running.",
+            sanitize_mongodb_uri(settings.MONGODB_URI),
+        )
         return False
 
     norm_email = email.strip().lower()

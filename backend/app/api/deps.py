@@ -11,7 +11,11 @@ from fastapi.security import OAuth2PasswordBearer
 import jwt
 
 from app.core.security import decode_access_token
-from app.db.repositories import user_repository, DatabaseNotAvailableException
+from app.db.repositories import (
+    user_repository,
+    revoked_token_repository,
+    DatabaseNotAvailableException,
+)
 
 logger = logging.getLogger("insider_threat.deps")
 
@@ -41,6 +45,8 @@ async def get_current_user(
         payload = decode_access_token(token)
         user_id = payload.get("sub")
         email = payload.get("email")
+        jti = payload.get("jti")
+        token_iat = payload.get("iat")
 
         if not user_id and not email:
             raise HTTPException(
@@ -62,10 +68,21 @@ async def get_current_user(
         )
 
     try:
+        if await revoked_token_repository.is_revoked(user_id=user_id, jti=jti, token_iat=token_iat):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication session has been revoked. Please log in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
         user = None
         if user_id:
             user = await user_repository.get_by_id(user_id)
-        if not user and email:
+            if not user and "@" in str(user_id):
+                # Support legacy/test tokens whose sub claim is an email address;
+                # never fall back for USR_* subject IDs so deleted tokens cannot match re-registered accounts.
+                user = await user_repository.get_by_email(email or str(user_id))
+        elif email:
             user = await user_repository.get_by_email(email)
 
         if not user:
@@ -79,6 +96,12 @@ async def get_current_user(
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User account is deactivated. Contact an administrator.",
+            )
+
+        if user.get("email_verified", True) is False:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Email address is not verified. Please verify your account.",
             )
 
         return user

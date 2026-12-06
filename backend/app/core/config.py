@@ -17,6 +17,11 @@ PLACEHOLDER_JWT_SECRETS = {
     DEFAULT_DEV_JWT_SECRET,
     "replace_with_a_secure_random_32_byte_secret_key",
 }
+DEFAULT_DEV_OTP_HASH_SECRET = "sentinel_ai_dev_otp_hmac_secret_2026_distinct_min_32_bytes"
+PLACEHOLDER_OTP_HASH_SECRETS = {
+    DEFAULT_DEV_OTP_HASH_SECRET,
+    "replace_with_a_separate_secure_random_32_byte_otp_secret",
+}
 
 
 class Settings:
@@ -48,6 +53,21 @@ class Settings:
     JWT_ALGORITHM: str
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int
 
+    # Email OTP Verification, Provider Selection & Delivery Integration
+    EMAIL_VERIFICATION_ENABLED: bool
+    EMAIL_PROVIDER: str
+    RESEND_API_KEY: str
+    RESEND_FROM_EMAIL: str
+    SMTP_HOST: str
+    SMTP_PORT: int
+    SMTP_USERNAME: str
+    SMTP_PASSWORD: str
+    SMTP_FROM_EMAIL: str
+    OTP_HASH_SECRET: str
+    OTP_EXPIRE_MINUTES: int
+    OTP_MAX_ATTEMPTS: int
+    OTP_RESEND_COOLDOWN_SECONDS: int
+
     # Machine Learning / Paths
     MODELS_DIR: Path = BASE_DIR / "models"
     DATASETS_DIR: Path = BASE_DIR / "datasets"
@@ -61,6 +81,14 @@ class Settings:
     RAG_CHUNK_OVERLAP: int
     RAG_KNOWLEDGE_DIR: Path = BASE_DIR / "knowledge"
     RAG_VECTOR_STORE_DIR: Path = BASE_DIR / "backend" / "data" / "vector_store"
+
+    # Cloudflare R2 Persistent Telemetry Storage (Optional locally; S3-compatible)
+    R2_ACCOUNT_ID: str
+    R2_ACCESS_KEY_ID: str
+    R2_SECRET_ACCESS_KEY: str
+    R2_BUCKET_NAME: str
+    R2_ENDPOINT_URL: str
+    INGESTION_MAX_FILE_SIZE_MB: int
 
     def __init__(self) -> None:
         self.ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower() or "development"
@@ -100,9 +128,68 @@ class Settings:
         self.JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
         self.JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 
+        self.EMAIL_VERIFICATION_ENABLED = os.getenv("EMAIL_VERIFICATION_ENABLED", "false").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+        )
+        self.RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+        self.RESEND_FROM_EMAIL = (
+            os.getenv("RESEND_FROM_EMAIL", "SentinelAI Security <onboarding@resend.dev>").strip()
+            or "SentinelAI Security <onboarding@resend.dev>"
+        )
+
+        self.SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+        self.SMTP_PORT = max(1, int(os.getenv("SMTP_PORT", "587")))
+        self.SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
+        self.SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "").strip()
+        self.SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", "").strip()
+
+        raw_email_provider = os.getenv("EMAIL_PROVIDER", "").strip().lower()
+        if raw_email_provider == "smtp":
+            self.EMAIL_PROVIDER = "gmail"
+        elif raw_email_provider:
+            self.EMAIL_PROVIDER = raw_email_provider
+        elif self.SMTP_USERNAME and self.SMTP_PASSWORD and not self.RESEND_API_KEY:
+            self.EMAIL_PROVIDER = "gmail"
+        else:
+            self.EMAIL_PROVIDER = "resend"
+
+        raw_otp_secret = os.getenv("OTP_HASH_SECRET", "").strip()
+        if self.ENVIRONMENT == "production" and self.EMAIL_VERIFICATION_ENABLED:
+            if not raw_otp_secret or raw_otp_secret in PLACEHOLDER_OTP_HASH_SECRETS:
+                raise ValueError(
+                    "OTP_HASH_SECRET environment variable must be explicitly configured when "
+                    "ENVIRONMENT=production and EMAIL_VERIFICATION_ENABLED=true."
+                )
+            if len(raw_otp_secret) < 32:
+                raise ValueError(
+                    "OTP_HASH_SECRET must be at least 32 characters long when EMAIL_VERIFICATION_ENABLED=true."
+                )
+            if raw_otp_secret == self.JWT_SECRET:
+                raise ValueError("OTP_HASH_SECRET must be distinct from JWT_SECRET.")
+            self.OTP_HASH_SECRET = raw_otp_secret
+        elif not raw_otp_secret or raw_otp_secret in PLACEHOLDER_OTP_HASH_SECRETS:
+            if self.EMAIL_VERIFICATION_ENABLED:
+                logger.warning("Using default insecure development OTP_HASH_SECRET. Do not use in production.")
+            self.OTP_HASH_SECRET = raw_otp_secret or DEFAULT_DEV_OTP_HASH_SECRET
+        else:
+            self.OTP_HASH_SECRET = raw_otp_secret
+
+        self.OTP_EXPIRE_MINUTES = max(1, int(os.getenv("OTP_EXPIRE_MINUTES", "5")))
+        self.OTP_MAX_ATTEMPTS = max(1, int(os.getenv("OTP_MAX_ATTEMPTS", "5")))
+        self.OTP_RESEND_COOLDOWN_SECONDS = max(1, int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60")))
+
         self.RAG_MAX_DOCUMENT_SIZE_MB = int(os.getenv("RAG_MAX_DOCUMENT_SIZE_MB", "10"))
         self.RAG_CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "1000"))
         self.RAG_CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "150"))
+
+        self.R2_ACCOUNT_ID = os.getenv("R2_ACCOUNT_ID", "").strip()
+        self.R2_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID", "").strip()
+        self.R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
+        self.R2_BUCKET_NAME = os.getenv("R2_BUCKET_NAME", "").strip()
+        self.R2_ENDPOINT_URL = os.getenv("R2_ENDPOINT_URL", "").strip()
+        self.INGESTION_MAX_FILE_SIZE_MB = max(1, int(os.getenv("INGESTION_MAX_FILE_SIZE_MB", "25")))
 
 
 settings = Settings()

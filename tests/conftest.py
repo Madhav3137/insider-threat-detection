@@ -24,14 +24,16 @@ TEST_DB_NAME = "insider_threat_test"
 
 
 def pytest_configure(config):
-    """Force isolated test database before app modules initialize settings."""
+    """Force isolated test database and disable external email OTP gating before app initialization."""
     os.environ["MONGODB_DATABASE"] = TEST_DB_NAME
     os.environ["DATABASE_NAME"] = TEST_DB_NAME
+    os.environ["EMAIL_VERIFICATION_ENABLED"] = "false"
 
     from app.core.config import settings
 
     settings.MONGODB_DATABASE = TEST_DB_NAME
     settings.DATABASE_NAME = TEST_DB_NAME
+    settings.EMAIL_VERIFICATION_ENABLED = False
     assert settings.MONGODB_DATABASE == TEST_DB_NAME
 
 

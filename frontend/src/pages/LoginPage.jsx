@@ -9,7 +9,7 @@ import { Button, IconButton } from '../components/ui/Button';
 import { Toast } from '../components/ui/Toast';
 
 const LoginPage = () => {
-  const { login } = useAuth();
+  const { login, authNotice, clearAuthNotice } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -17,9 +17,11 @@ const LoginPage = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const from = location.state?.from?.pathname || '/';
+  const noticeMessage = location.state?.accountDeletedMessage || authNotice || null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -30,12 +32,18 @@ const LoginPage = () => {
 
     setIsLoading(true);
     setError(null);
+    setNeedsVerification(false);
+    clearAuthNotice();
 
     try {
       await login(email, password);
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err.message || 'Login failed. Please check your credentials.');
+      const msg = err.message || 'Login failed. Please check your credentials.';
+      setError(msg);
+      if (err.status === 403 || /not verified|verification/i.test(msg)) {
+        setNeedsVerification(true);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -84,7 +92,20 @@ const LoginPage = () => {
             </p>
           </div>
 
+          {noticeMessage && <Toast variant="success" message={noticeMessage} className="mb-4" />}
           {error && <Toast variant="error" message={error} className="mb-4" />}
+          {needsVerification && (
+            <div className="mb-4 rounded-[var(--radius-md)] border border-[var(--accent-border)] bg-[var(--accent-tint)] px-3 py-2.5 text-xs flex items-center justify-between gap-3">
+              <span className="text-fg-primary">Complete your 6-digit email OTP verification to sign in.</span>
+              <Link
+                to="/verify-email"
+                state={{ email }}
+                className="font-semibold text-accent hover:text-accent-hover underline underline-offset-4 shrink-0"
+              >
+                Verify Email
+              </Link>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <Input

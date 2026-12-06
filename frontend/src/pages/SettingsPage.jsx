@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Database,
   Brain,
@@ -8,21 +9,39 @@ import {
   Moon,
   Monitor,
   ShieldCheck,
+  Trash2,
+  Lock,
+  AlertTriangle,
 } from 'lucide-react';
 import { getHealth } from '../services/api';
+import { useAuth } from '../context/useAuth';
 import { useTheme } from '../context/useTheme';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card, CardHeader, CardBody } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
+import { Input } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
+import { Toast } from '../components/ui/Toast';
 import ErrorAlert from '../components/common/ErrorAlert';
 import { LoadingSpinner } from '../components/common/LoadingSkeleton';
 
 export default function SettingsPage() {
   const { theme, preference, setTheme, resetToSystem } = useTheme();
+  const { user, deleteAccount } = useAuth();
+  const navigate = useNavigate();
+
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deleteAcknowledged, setDeleteAcknowledged] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteSuccessNotice, setDeleteSuccessNotice] = useState(null);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -46,6 +65,59 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, [fetchStatus]);
+
+  const handleOpenDeleteModal = () => {
+    setDeletePassword('');
+    setDeleteConfirmation('');
+    setDeleteAcknowledged(false);
+    setDeleteError(null);
+    setDeleteModalOpen(true);
+  };
+
+  const handleCloseDeleteModal = () => {
+    if (deletingAccount) return;
+    setDeleteModalOpen(false);
+    setDeletePassword('');
+    setDeleteConfirmation('');
+    setDeleteAcknowledged(false);
+    setDeleteError(null);
+  };
+
+  const handleConfirmDeleteAccount = async (e) => {
+    e.preventDefault();
+    if (!deletePassword) {
+      setDeleteError('Please enter your current password to confirm identity.');
+      return;
+    }
+    if (deleteConfirmation.trim().toUpperCase() !== 'DELETE') {
+      setDeleteError('Please type DELETE to confirm permanent account deletion.');
+      return;
+    }
+    if (!deleteAcknowledged) {
+      setDeleteError('Please acknowledge that account deletion is permanent.');
+      return;
+    }
+
+    setDeletingAccount(true);
+    setDeleteError(null);
+
+    try {
+      const res = await deleteAccount(deletePassword, deleteConfirmation.trim().toUpperCase());
+      const msg =
+        res?.message ||
+        'Your account has been permanently deleted and historical audit records anonymized.';
+      setDeleteModalOpen(false);
+      setDeleteSuccessNotice(msg);
+      navigate('/login', {
+        replace: true,
+        state: { accountDeletedMessage: msg },
+      });
+    } catch (err) {
+      setDeleteError(err.message || 'Unable to delete account. Please verify your password.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   if (loading && !health) {
     return <LoadingSpinner text="Verifying platform connections..." />;
@@ -264,6 +336,148 @@ export default function SettingsPage() {
           </div>
         </CardBody>
       </Card>
+
+      {/* Account Management & Permanent Deletion */}
+      <Card>
+        <CardHeader
+          title="Account Lifecycle & Deletion"
+          subtitle="Self-service credential removal with immutable preservation of SOC security evidence"
+          icon={Trash2}
+          actions={
+            user?.email && (
+              <Badge variant="neutral" mono size="sm">
+                {user.email}
+              </Badge>
+            )
+          }
+        />
+        <CardBody className="space-y-4">
+          {deleteSuccessNotice && <Toast variant="success" message={deleteSuccessNotice} />}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] p-4 space-y-2">
+              <p className="font-semibold text-[var(--status-critical)] uppercase tracking-wider text-[11px]">
+                Permanently Removed
+              </p>
+              <ul className="space-y-1.5 text-fg-secondary list-disc list-inside leading-relaxed">
+                <li>Your operator login credentials, password hash, and personal name/email.</li>
+                <li>All active JWT sessions and WebSocket access tokens are revoked immediately.</li>
+                <li>Your email address is released for future registration if needed.</li>
+              </ul>
+            </div>
+
+            <div className="rounded-[var(--radius-md)] border border-border-subtle bg-surface-secondary p-4 space-y-2">
+              <p className="font-semibold text-fg-primary uppercase tracking-wider text-[11px]">
+                Preserved &amp; Anonymized Security Evidence
+              </p>
+              <ul className="space-y-1.5 text-fg-secondary list-disc list-inside leading-relaxed">
+                <li>Alerts, anomaly detections, and historical telemetry/ML pipeline runs remain intact.</li>
+                <li>SOC cases, analyst notes, checklists, and security audit timelines are preserved.</li>
+                <li>
+                  Your personal operator attribution in case logs is anonymized to{' '}
+                  <span className="font-mono text-fg-primary">Deleted User</span>.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-subtle">
+            <p className="text-xs text-fg-secondary">
+              Password re-authentication and explicit confirmation are required before deletion.
+            </p>
+            <Button
+              type="button"
+              variant="danger"
+              size="md"
+              icon={Trash2}
+              onClick={handleOpenDeleteModal}
+            >
+              Delete My Account
+            </Button>
+          </div>
+        </CardBody>
+      </Card>
+
+      <Modal
+        isOpen={deleteModalOpen}
+        onClose={handleCloseDeleteModal}
+        title="Confirm Permanent Account Deletion"
+        subtitle="This action permanently deletes your login access and cannot be undone."
+        size="md"
+      >
+        <form onSubmit={handleConfirmDeleteAccount} className="space-y-4">
+          <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] p-3 text-xs text-fg-primary">
+            <AlertTriangle
+              className="w-4 h-4 text-[var(--status-critical)] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <p className="leading-relaxed">
+              Account{' '}
+              <span className="font-mono font-semibold">{user?.email || 'current operator'}</span>{' '}
+              will be permanently deleted. Security alerts, cases, notes, and audit trails remain
+              preserved under <span className="font-mono font-semibold">Deleted User</span>.
+            </p>
+          </div>
+
+          {deleteError && <Toast variant="error" message={deleteError} />}
+
+          <Input
+            label="Current Password"
+            type="password"
+            icon={Lock}
+            mono
+            value={deletePassword}
+            onChange={(e) => setDeletePassword(e.target.value)}
+            required
+            autoComplete="current-password"
+            placeholder="Enter your password"
+          />
+
+          <Input
+            label="Type DELETE to confirm"
+            type="text"
+            mono
+            value={deleteConfirmation}
+            onChange={(e) => setDeleteConfirmation(e.target.value)}
+            required
+            placeholder="DELETE"
+          />
+
+          <label className="flex items-start gap-2.5 text-xs text-fg-secondary cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={deleteAcknowledged}
+              onChange={(e) => setDeleteAcknowledged(e.target.checked)}
+              className="mt-0.5 rounded border-border-strong accent-[var(--status-critical)]"
+            />
+            <span>
+              I understand my credentials will be permanently deleted, active sessions revoked, and
+              historical investigation logs preserved as Deleted User.
+            </span>
+          </label>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              disabled={deletingAccount}
+              onClick={handleCloseDeleteModal}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="md"
+              icon={Trash2}
+              loading={deletingAccount}
+            >
+              {deletingAccount ? 'Deleting Account...' : 'Permanently Delete Account'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

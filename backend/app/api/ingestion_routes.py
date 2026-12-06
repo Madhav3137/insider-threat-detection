@@ -22,7 +22,8 @@ from app.models.schemas import (
     DetectionJobSchema,
     DetectionJobResponse,
 )
-from app.services.ingestion_service import ingestion_service
+from app.services.ingestion_service import ingestion_service, PayloadTooLargeError
+from app.services.storage_service import StorageServiceError
 from app.api.deps import get_current_user, require_roles
 from app.db.repositories import DatabaseNotAvailableException
 
@@ -83,15 +84,35 @@ async def upload_cert_telemetry(
     current_user: dict = Depends(require_roles(["ADMIN", "ANALYST"])),
 ):
     """Uploads and validates a CERT telemetry CSV file.
-    
-    Performs filename security sanitization, checks CSV headers against official CERT schema,
-    and creates a queued IngestionJob.
+
+    Performs upload size enforcement, filename security sanitization, CSV schema checks,
+    and registers a queued/completed IngestionJob.
+    Note: Buffers the request payload up to INGESTION_MAX_FILE_SIZE_MB before parsing.
     Allowed Roles: ADMIN, ANALYST. VIEWER receives 403.
     """
+    max_mb, max_bytes = ingestion_service.get_max_upload_limits()
+
     try:
+        content_length_hdr = request.headers.get("content-length")
+        if content_length_hdr is not None:
+            try:
+                if int(content_length_hdr) > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Uploaded file exceeds maximum allowed size of {max_mb} MB.",
+                    )
+            except ValueError:
+                pass
+
         content_type = request.headers.get("content-type", "")
         query_filename = request.query_params.get("filename")
         body = await request.body()
+
+        if len(body) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size of {max_mb} MB.",
+            )
 
         if not body or len(body) == 0:
             raise HTTPException(
@@ -104,6 +125,12 @@ async def upload_cert_telemetry(
             content_type=content_type,
             query_filename=query_filename,
         )
+
+        if len(file_bytes) > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size of {max_mb} MB.",
+            )
 
         if not file_bytes or len(file_bytes) == 0:
             raise HTTPException(
@@ -125,10 +152,20 @@ async def upload_cert_telemetry(
             job=IngestionJobSchema(**job),
         )
 
+    except PayloadTooLargeError as e:
+        raise HTTPException(
+            status_code=413,
+            detail=str(e),
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
+        )
+    except StorageServiceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persistent object storage is currently unavailable. Please try again later.",
         )
     except DatabaseNotAvailableException:
         raise HTTPException(
@@ -141,7 +178,7 @@ async def upload_cert_telemetry(
         logger.error("Failed to process upload: %s", str(e), exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal error processing upload: {str(e)}",
+            detail="Internal error processing upload.",
         )
 
 
@@ -159,6 +196,11 @@ async def list_ingestion_jobs(
         jobs = await ingestion_service.get_ingestion_jobs(limit=limit)
         schemas = [IngestionJobSchema(**j) for j in jobs]
         return IngestionJobListResponse(jobs=schemas, total=len(schemas))
+    except StorageServiceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persistent object storage is currently unavailable. Please try again later.",
+        )
     except DatabaseNotAvailableException:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -183,6 +225,11 @@ async def get_ingestion_job_details(
                 detail=f"Ingestion job '{ingestion_id}' not found.",
             )
         return IngestionJobSchema(**job)
+    except StorageServiceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persistent object storage is currently unavailable. Please try again later.",
+        )
     except DatabaseNotAvailableException:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -233,6 +280,11 @@ async def process_batch_threat_detection(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+    except StorageServiceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persistent object storage is currently unavailable. Please try again later.",
+        )
     except RuntimeError as e:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -265,6 +317,11 @@ async def list_detection_jobs(
         limit = max(1, min(limit, 100))
         jobs = await ingestion_service.get_detection_jobs(ingestion_id=ingestion_id, limit=limit)
         return [DetectionJobSchema(**j) for j in jobs]
+    except StorageServiceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persistent object storage is currently unavailable. Please try again later.",
+        )
     except DatabaseNotAvailableException:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -289,6 +346,11 @@ async def get_detection_job_details(
                 detail=f"Detection job '{detection_id}' not found.",
             )
         return DetectionJobSchema(**job)
+    except StorageServiceError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persistent object storage is currently unavailable. Please try again later.",
+        )
     except DatabaseNotAvailableException:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

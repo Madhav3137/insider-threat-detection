@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple, overload
 from bson import ObjectId
 import pymongo
+import pymongo.errors
 
 from app.db.database import db_manager
 
@@ -412,6 +413,7 @@ class UserRepository:
         email: str,
         password_hash: str,
         role: str = "ANALYST",
+        email_verified: bool = True,
     ) -> Dict[str, Any]:
         """Creates a new user record in MongoDB."""
         collection = self._get_collection()
@@ -433,13 +435,36 @@ class UserRepository:
             "password_hash": password_hash,
             "role": role.upper().strip(),
             "is_active": True,
+            "email_verified": bool(email_verified),
+            "email_verified_at": now if email_verified else None,
             "created_at": now,
             "updated_at": now,
         }
 
-        await collection.insert_one(user_doc)
+        try:
+            await collection.insert_one(user_doc)
+        except pymongo.errors.DuplicateKeyError as exc:
+            raise ValueError(f"User with email '{norm_email}' already exists.") from exc
         formatted = self._format_user(user_doc, include_password_hash=False)
         return formatted or user_doc
+
+    async def mark_email_verified(self, email: str) -> Optional[Dict[str, Any]]:
+        """Marks an existing user's email address as verified."""
+        collection = self._get_collection()
+        now = datetime.now(timezone.utc)
+        norm_email = email.strip().lower()
+        result = await collection.find_one_and_update(
+            {"email": norm_email},
+            {"$set": {"email_verified": True, "email_verified_at": now, "updated_at": now}},
+            return_document=pymongo.ReturnDocument.AFTER,
+        )
+        return self._format_user(result, include_password_hash=False)
+
+    async def delete_user_by_id(self, user_id: str) -> bool:
+        """Removes a newly provisioned user record (used for failed delivery rollback)."""
+        collection = self._get_collection()
+        res = await collection.delete_one({"user_id": user_id})
+        return res.deleted_count > 0
 
     async def get_by_email(self, email: str, include_password_hash: bool = False) -> Optional[Dict[str, Any]]:
         """Finds user by normalized email."""
@@ -490,9 +515,87 @@ class UserRepository:
         return self._format_user(result, include_password_hash=False)
 
 
+class EmailVerificationRepository:
+    """Repository managing hashed OTP records with expiry, attempt limits, and cooldowns."""
+
+    def __init__(self, collection_name: str = "email_verifications"):
+        self.collection_name = collection_name
+
+    def _get_collection(self):
+        if not db_manager.is_ready or db_manager.db is None:
+            raise DatabaseNotAvailableException("MongoDB connection is not available.")
+        return db_manager.db[self.collection_name]
+
+    async def upsert_otp(
+        self,
+        email: str,
+        otp_hash: str,
+        otp_salt: str,
+        expires_at: datetime,
+        sent_at: datetime,
+    ) -> Dict[str, Any]:
+        """Stores or replaces a hashed OTP verification record for an email."""
+        collection = self._get_collection()
+        norm_email = email.strip().lower()
+        doc = await collection.find_one_and_update(
+            {"email": norm_email},
+            {
+                "$set": {
+                    "email": norm_email,
+                    "otp_hash": otp_hash,
+                    "otp_salt": otp_salt,
+                    "expires_at": expires_at,
+                    "attempts": 0,
+                    "locked": False,
+                    "last_sent_at": sent_at,
+                    "updated_at": sent_at,
+                },
+                "$setOnInsert": {"created_at": sent_at},
+            },
+            upsert=True,
+            return_document=pymongo.ReturnDocument.AFTER,
+        )
+        return dict(doc) if doc else {}
+
+    async def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        """Retrieves the active OTP verification record for an email."""
+        collection = self._get_collection()
+        norm_email = email.strip().lower()
+        doc = await collection.find_one({"email": norm_email})
+        return dict(doc) if doc else None
+
+    async def increment_attempts(self, email: str, max_attempts: int) -> Optional[Dict[str, Any]]:
+        """Atomically increments failed verification attempts and locks OTP when limit reached."""
+        collection = self._get_collection()
+        norm_email = email.strip().lower()
+        now = datetime.now(timezone.utc)
+        updated = await collection.find_one_and_update(
+            {"email": norm_email},
+            {"$inc": {"attempts": 1}, "$set": {"updated_at": now}},
+            return_document=pymongo.ReturnDocument.AFTER,
+        )
+        if not updated:
+            return None
+        if int(updated.get("attempts", 0)) >= max_attempts:
+            updated = await collection.find_one_and_update(
+                {"email": norm_email},
+                {"$set": {"locked": True, "otp_hash": "", "updated_at": now}},
+                return_document=pymongo.ReturnDocument.AFTER,
+            )
+        return dict(updated) if updated else None
+
+    async def delete_by_email(self, email: str) -> bool:
+        """Deletes verification state after successful verification or rollback."""
+        collection = self._get_collection()
+        norm_email = email.strip().lower()
+        res = await collection.delete_one({"email": norm_email})
+        return res.deleted_count > 0
+
+
 alert_repository = AlertRepository()
 incident_brief_repository = IncidentBriefRepository()
 user_repository = UserRepository()
+email_verification_repository = EmailVerificationRepository()
 
 
 class IngestionJobRepository:
@@ -1048,6 +1151,120 @@ class CaseRepository:
         })
         return res.deleted_count
 
+    async def anonymize_operator_identity(
+        self,
+        user_id: str,
+        email: str,
+        redacted_name: str = "Deleted User",
+        redacted_email: str = "deleted@redacted.invalid",
+    ) -> int:
+        """Anonymizes personal name/email references to a deleted operator across preserved cases."""
+        collection = self._get_collection()
+        norm_email = email.strip().lower()
+
+        def _matches_ref(ref: Any) -> bool:
+            if not isinstance(ref, dict):
+                return False
+            ref_uid = str(ref.get("user_id") or "")
+            ref_email = str(ref.get("email") or "").strip().lower()
+            return (bool(user_id) and ref_uid == user_id) or (bool(norm_email) and ref_email == norm_email)
+
+        def _scrub_ref(ref: Dict[str, Any]) -> Dict[str, Any]:
+            cleaned = dict(ref)
+            cleaned["name"] = redacted_name
+            cleaned["email"] = redacted_email
+            return cleaned
+
+        cursor = collection.find({
+            "$or": [
+                {"created_by.user_id": user_id},
+                {"created_by.email": norm_email},
+                {"assigned_to.user_id": user_id},
+                {"assigned_to.email": norm_email},
+                {"notes.author.user_id": user_id},
+                {"notes.author.email": norm_email},
+                {"timeline.performed_by.user_id": user_id},
+                {"timeline.performed_by.email": norm_email},
+                {"timeline.metadata.assigned_to.user_id": user_id},
+                {"timeline.metadata.assigned_to.email": norm_email},
+                {"resolution.resolved_by.user_id": user_id},
+                {"resolution.resolved_by.email": norm_email},
+                {"investigation_checklist": {"$exists": True, "$ne": {}}},
+            ]
+        })
+
+        updated_cases = 0
+        async for case_doc in cursor:
+            updates: Dict[str, Any] = {}
+
+            if _matches_ref(case_doc.get("created_by")):
+                updates["created_by"] = _scrub_ref(case_doc["created_by"])
+
+            if _matches_ref(case_doc.get("assigned_to")):
+                updates["assigned_to"] = _scrub_ref(case_doc["assigned_to"])
+
+            res = case_doc.get("resolution")
+            if isinstance(res, dict) and _matches_ref(res.get("resolved_by")):
+                new_res = dict(res)
+                new_res["resolved_by"] = _scrub_ref(res["resolved_by"])
+                updates["resolution"] = new_res
+
+            notes = case_doc.get("notes")
+            if isinstance(notes, list):
+                notes_changed = False
+                new_notes = []
+                for note in notes:
+                    if isinstance(note, dict) and _matches_ref(note.get("author")):
+                        n_copy = dict(note)
+                        n_copy["author"] = _scrub_ref(note["author"])
+                        new_notes.append(n_copy)
+                        notes_changed = True
+                    else:
+                        new_notes.append(note)
+                if notes_changed:
+                    updates["notes"] = new_notes
+
+            timeline = case_doc.get("timeline")
+            if isinstance(timeline, list):
+                tl_changed = False
+                new_tl = []
+                for evt in timeline:
+                    if not isinstance(evt, dict):
+                        new_tl.append(evt)
+                        continue
+                    e_copy = dict(evt)
+                    if _matches_ref(evt.get("performed_by")):
+                        e_copy["performed_by"] = _scrub_ref(evt["performed_by"])
+                        tl_changed = True
+                    meta = evt.get("metadata")
+                    if isinstance(meta, dict) and _matches_ref(meta.get("assigned_to")):
+                        m_copy = dict(meta)
+                        m_copy["assigned_to"] = _scrub_ref(meta["assigned_to"])
+                        e_copy["metadata"] = m_copy
+                        tl_changed = True
+                    new_tl.append(e_copy)
+                if tl_changed:
+                    updates["timeline"] = new_tl
+
+            checklist = case_doc.get("investigation_checklist")
+            if isinstance(checklist, dict) and checklist:
+                chk_changed = False
+                new_chk = dict(checklist)
+                for step_key, item in checklist.items():
+                    if isinstance(item, dict) and _matches_ref(item.get("updated_by")):
+                        item_copy = dict(item)
+                        item_copy["updated_by"] = _scrub_ref(item["updated_by"])
+                        new_chk[step_key] = item_copy
+                        chk_changed = True
+                if chk_changed:
+                    updates["investigation_checklist"] = new_chk
+
+            if updates:
+                await collection.update_one({"_id": case_doc["_id"]}, {"$set": updates})
+                updated_cases += 1
+
+        return updated_cases
+
 
 case_repository = CaseRepository()
 
@@ -1224,3 +1441,133 @@ class RAGDocumentRepository:
 
 
 rag_repository = RAGDocumentRepository()
+
+
+class RevokedTokenRepository:
+    """Repository persisting revoked JWT IDs and account-level session revocations."""
+
+    def __init__(self, collection_name: str = "revoked_tokens"):
+        self.collection_name = collection_name
+
+    def _get_collection(self):
+        if not db_manager.is_ready or db_manager.db is None:
+            raise DatabaseNotAvailableException("MongoDB connection is not available.")
+        return db_manager.db[self.collection_name]
+
+    async def revoke_user_tokens(
+        self,
+        user_id: str,
+        jti: Optional[str] = None,
+        reason: str = "SESSION_REVOKED",
+    ) -> None:
+        """Records account-level timestamp revocation and optional specific jti revocation."""
+        collection = self._get_collection()
+        now_ts = datetime.now(timezone.utc).timestamp()
+        await collection.update_one(
+            {"type": "user_revocation", "user_id": user_id},
+            {
+                "$set": {
+                    "type": "user_revocation",
+                    "user_id": user_id,
+                    "revoked_before_ts": now_ts,
+                    "reason": reason,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+            upsert=True,
+        )
+        if jti:
+            await collection.update_one(
+                {"type": "jti_revocation", "jti": jti},
+                {
+                    "$set": {
+                        "type": "jti_revocation",
+                        "jti": jti,
+                        "user_id": user_id,
+                        "reason": reason,
+                        "revoked_at": datetime.now(timezone.utc),
+                    }
+                },
+                upsert=True,
+            )
+
+    async def revoke_jti(self, jti: str, user_id: Optional[str] = None, reason: str = "LOGOUT") -> None:
+        """Revokes an individual JWT token identifier."""
+        if not jti:
+            return
+        collection = self._get_collection()
+        await collection.update_one(
+            {"type": "jti_revocation", "jti": jti},
+            {
+                "$set": {
+                    "type": "jti_revocation",
+                    "jti": jti,
+                    "user_id": user_id,
+                    "reason": reason,
+                    "revoked_at": datetime.now(timezone.utc),
+                }
+            },
+            upsert=True,
+        )
+
+    async def is_revoked(
+        self,
+        user_id: Optional[str] = None,
+        jti: Optional[str] = None,
+        token_iat: Any = None,
+    ) -> bool:
+        """Checks whether a specific JWT jti or user session predates revocation."""
+        collection = self._get_collection()
+        if jti:
+            jti_doc = await collection.find_one({"type": "jti_revocation", "jti": jti})
+            if jti_doc:
+                return True
+
+        if user_id:
+            user_rev = await collection.find_one({"type": "user_revocation", "user_id": user_id})
+            if user_rev:
+                rev_ts = float(user_rev.get("revoked_before_ts") or 0.0)
+                if token_iat is None:
+                    return True
+                try:
+                    if isinstance(token_iat, datetime):
+                        iat_ts = token_iat.timestamp()
+                    else:
+                        iat_ts = float(token_iat)
+                    if iat_ts <= rev_ts + 0.001:
+                        return True
+                except (TypeError, ValueError):
+                    return True
+        return False
+
+
+class SecurityAuditRepository:
+    """Repository persisting non-PII security lifecycle audit log events."""
+
+    def __init__(self, collection_name: str = "security_audit_logs"):
+        self.collection_name = collection_name
+
+    def _get_collection(self):
+        if not db_manager.is_ready or db_manager.db is None:
+            raise DatabaseNotAvailableException("MongoDB connection is not available.")
+        return db_manager.db[self.collection_name]
+
+    async def log_event(self, event_type: str, actor_ref: str, details: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Appends an immutable security audit event (never stores credentials or PII)."""
+        import uuid
+        collection = self._get_collection()
+        now = datetime.now(timezone.utc)
+        doc = {
+            "event_id": f"AUD_{uuid.uuid4().hex[:12].upper()}",
+            "event_type": event_type,
+            "actor_ref": actor_ref,
+            "timestamp": now,
+            "details": details or {},
+        }
+        await collection.insert_one(doc)
+        doc.pop("_id", None)
+        return doc
+
+
+revoked_token_repository = RevokedTokenRepository()
+security_audit_repository = SecurityAuditRepository()

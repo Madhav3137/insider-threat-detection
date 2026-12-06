@@ -10,7 +10,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, status
 import jwt
 
 from app.core.security import decode_access_token
-from app.db.repositories import user_repository
+from app.db.repositories import user_repository, revoked_token_repository
 from app.services.realtime_service import realtime_service
 
 logger = logging.getLogger("insider_threat.websocket")
@@ -40,6 +40,8 @@ async def authenticate_websocket(websocket: WebSocket, token: Optional[str]) -> 
         payload = decode_access_token(token)
         user_id = payload.get("sub")
         email = payload.get("email")
+        jti = payload.get("jti")
+        token_iat = payload.get("iat")
         if not user_id and not email:
             logger.warning("WebSocket rejected: Token missing sub/email.")
             return None
@@ -47,12 +49,18 @@ async def authenticate_websocket(websocket: WebSocket, token: Optional[str]) -> 
         logger.warning("WebSocket rejected: Token validation error (%s).", err)
         return None
 
-    # 3. Verify user in database
+    # 3. Verify token is not revoked & user exists in database
     try:
+        if await revoked_token_repository.is_revoked(user_id=user_id, jti=jti, token_iat=token_iat):
+            logger.warning("WebSocket rejected: Token session has been revoked.")
+            return None
+
         user = None
         if user_id:
             user = await user_repository.get_by_id(user_id)
-        if not user and email:
+            if not user and "@" in str(user_id):
+                user = await user_repository.get_by_email(email or str(user_id))
+        elif email:
             user = await user_repository.get_by_email(email)
 
         if not user or not user.get("is_active", True):

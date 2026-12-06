@@ -35,7 +35,12 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const detail = String(error.response?.data?.detail || '');
+    const isPasswordReauthFailure =
+      String(error.config?.url || '').includes('/auth/account/delete') &&
+      /incorrect password/i.test(detail);
+
+    if (error.response?.status === 401 && !isPasswordReauthFailure) {
       // Clear expired / invalid token
       localStorage.removeItem('sentinel_token');
       localStorage.removeItem('sentinel_user');
@@ -70,6 +75,21 @@ export const authLogin = async (email, password) => {
 
 export const authRegister = async (name, email, password) => {
   const res = await apiClient.post('/auth/register', { name, email, password });
+  return res.data;
+};
+
+export const authVerifyEmail = async (email, otp) => {
+  const res = await apiClient.post('/auth/verify-email', { email, otp });
+  return res.data;
+};
+
+export const authResendOtp = async (email) => {
+  const res = await apiClient.post('/auth/resend-otp', { email });
+  return res.data;
+};
+
+export const authDeleteAccount = async (password, confirmation) => {
+  const res = await apiClient.post('/auth/account/delete', { password, confirmation });
   return res.data;
 };
 

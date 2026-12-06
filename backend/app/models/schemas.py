@@ -26,13 +26,47 @@ class UserResponse(BaseModel):
     email: str
     role: str = Field(..., description="ADMIN, ANALYST, or VIEWER")
     is_active: bool
+    email_verified: bool = True
     created_at: Optional[Any] = None
 
 
 class TokenResponse(BaseModel):
-    access_token: str
+    access_token: Optional[str] = None
     token_type: str = "bearer"
     user: UserResponse
+    verification_required: bool = False
+    message: Optional[str] = None
+    expires_in_seconds: Optional[int] = None
+    resend_cooldown_seconds: Optional[int] = None
+
+
+class VerifyEmailRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=150)
+    otp: str = Field(..., pattern=r"^\d{6}$", description="6-digit numeric verification code")
+
+
+class ResendOtpRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=150)
+
+
+class ResendOtpResponse(BaseModel):
+    success: bool = True
+    message: str
+    expires_in_seconds: int
+    resend_cooldown_seconds: int
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(..., min_length=1, description="Current password confirmation")
+    confirmation: str = Field(..., min_length=1, description="Explicit confirmation phrase ('DELETE')")
+    target_user_id: Optional[str] = Field(None, description="Must never target another user")
+    user_id: Optional[str] = Field(None, description="Must never target another user")
+
+
+class DeleteAccountResponse(BaseModel):
+    success: bool = True
+    message: str
+    preserved_records: Dict[str, Any] = Field(default_factory=dict)
 
 
 class UserRoleUpdate(BaseModel):

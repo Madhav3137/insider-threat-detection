@@ -7,12 +7,14 @@ inference via InsiderThreatPredictor and RobustScaler, and generates idempotent
 anomalous alerts marked with source='CERT_INGESTION'.
 """
 
+import contextlib
 import os
 import re
 import uuid
 import time
 import math
 import logging
+import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple, Set
@@ -30,6 +32,7 @@ from app.db.repositories import (
 )
 from app.services.alert_service import alert_service
 from app.services.detection_service import detection_service
+from app.services.storage_service import storage_service, StorageServiceError, ObjectNotFoundError
 from app.ml.preprocessing import (
     normalize_user_id,
     extract_date_and_time_parts,
@@ -79,12 +82,33 @@ UPLOAD_DIR = settings.BASE_DIR / "backend" / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
+class PayloadTooLargeError(ValueError):
+    """Raised when an uploaded telemetry file exceeds INGESTION_MAX_FILE_SIZE_MB."""
+
+
 class IngestionService:
     """Service handling CERT telemetry validation, ingestion, and batch threat detection."""
 
     def __init__(self):
         self.upload_dir = UPLOAD_DIR
         self.upload_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _temp_root_dir() -> Optional[str]:
+        return "/tmp" if os.path.isdir("/tmp") else None
+
+    @staticmethod
+    def get_max_upload_limits() -> Tuple[int, int]:
+        """Returns (max_mb, max_bytes) configured for telemetry uploads."""
+        env_raw = os.getenv("INGESTION_MAX_FILE_SIZE_MB")
+        if env_raw is not None and env_raw.strip():
+            try:
+                max_mb = max(1, int(env_raw.strip()))
+            except ValueError:
+                max_mb = max(1, int(getattr(settings, "INGESTION_MAX_FILE_SIZE_MB", 25)))
+        else:
+            max_mb = max(1, int(getattr(settings, "INGESTION_MAX_FILE_SIZE_MB", 25)))
+        return max_mb, max_mb * 1024 * 1024
 
     @staticmethod
     def sanitize_filename(filename: str) -> str:
@@ -167,52 +191,16 @@ class IngestionService:
         except pd.errors.ParserError as e:
             raise ValueError(f"Malformed CSV structure: {str(e)}")
 
-    async def create_ingestion_job(
-        self,
-        file_bytes: bytes,
-        original_filename: str,
-        user_id: str,
-        explicit_file_type: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Validates, stores uploaded CSV telemetry, and registers an IngestionJob record."""
-        # 1. Filename Sanitization & Path Traversal Security
-        clean_filename = self.sanitize_filename(original_filename)
-        file_type = self.detect_file_type(clean_filename, explicit_file_type)
-
-        # 2. Secure file write outside frontend/static directories
-        ingestion_id = f"ING_{uuid.uuid4().hex[:10].upper()}"
-        stored_filename = f"{ingestion_id}_{clean_filename}"
-        stored_path = self.upload_dir / stored_filename
-
-        try:
-            with open(stored_path, "wb") as f:
-                f.write(file_bytes)
-        except Exception as e:
-            logger.error("Failed to write uploaded file to disk: %s", str(e))
-            raise RuntimeError(f"Failed to securely save upload: {str(e)}")
-
-        # 3. CSV Validation & Header Schema Inspection
-        try:
-            headers, row_count = self.validate_csv_content(stored_path, file_type)
-        except Exception as e:
-            # Clean up invalid file from disk
-            if stored_path.exists():
-                try:
-                    stored_path.unlink()
-                except Exception:
-                    pass
-            logger.warning("Rejected invalid upload %s: %s", original_filename, str(e))
-            raise ValueError(str(e))
-
-        # 4. Stream preview metadata (users, date range) without storing raw telemetry in DB
-        users_discovered = set()
+    @staticmethod
+    def _extract_upload_metadata(csv_path: Path, filename_label: str) -> Tuple[Set[str], Optional[str], Optional[str]]:
+        """Streams preview metadata (users, date range) without storing raw telemetry in DB."""
+        users_discovered: Set[str] = set()
         min_date: Optional[str] = None
         max_date: Optional[str] = None
 
         try:
-            # Stream in chunks of 50,000 rows to extract date range and user count safely
             for chunk in pd.read_csv(
-                stored_path,
+                csv_path,
                 usecols=["date", "user"],
                 chunksize=50_000,
                 on_bad_lines="skip",
@@ -230,15 +218,133 @@ class IngestionService:
                     if max_date is None or c_max > max_date:
                         max_date = str(c_max)
         except Exception as e:
-            logger.warning("Telemetry metadata extraction error on %s: %s", stored_filename, str(e))
+            logger.warning("Telemetry metadata extraction error on %s: %s", filename_label, str(e))
+
+        return users_discovered, min_date, max_date
+
+    async def create_ingestion_job(
+        self,
+        file_bytes: bytes,
+        original_filename: str,
+        user_id: str,
+        explicit_file_type: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Validates, stores uploaded CSV telemetry (R2 when configured, local fallback otherwise),
+        and registers an IngestionJob record.
+        """
+        max_mb, max_bytes = self.get_max_upload_limits()
+        if len(file_bytes) > max_bytes:
+            raise PayloadTooLargeError(
+                f"Uploaded file exceeds maximum allowed size of {max_mb} MB."
+            )
+
+        # 1. Filename Sanitization & Path Traversal Security
+        clean_filename = self.sanitize_filename(original_filename)
+        file_type = self.detect_file_type(clean_filename, explicit_file_type)
+
+        ingestion_id = f"ING_{uuid.uuid4().hex[:10].upper()}"
+        stored_filename = f"{ingestion_id}_{clean_filename}"
+        use_r2 = storage_service.is_r2_configured()
 
         now = datetime.now(timezone.utc)
         file_size = len(file_bytes)
+
+        if use_r2:
+            r2_key = f"ingestion/{ingestion_id}/{clean_filename}"
+            with tempfile.TemporaryDirectory(prefix="sentinel_ing_up_", dir=self._temp_root_dir()) as tmp_dir:
+                tmp_path = Path(tmp_dir) / stored_filename
+                try:
+                    with open(tmp_path, "wb") as f:
+                        f.write(file_bytes)
+                except Exception as e:
+                    logger.error("Failed to write temporary upload file: %s", str(e))
+                    raise RuntimeError(f"Failed to stage upload for validation: {str(e)}")
+
+                # Validate CSV structure BEFORE uploading to Cloudflare R2
+                try:
+                    _, row_count = self.validate_csv_content(tmp_path, file_type)
+                except Exception as e:
+                    logger.warning("Rejected invalid upload %s: %s", original_filename, str(e))
+                    raise ValueError(str(e))
+
+                users_discovered, min_date, max_date = self._extract_upload_metadata(tmp_path, stored_filename)
+                upload_meta = storage_service.upload_file(tmp_path, r2_key, content_type="text/csv")
+
+            job_doc = {
+                "ingestion_id": ingestion_id,
+                "filename": clean_filename,
+                "stored_path": None,
+                "storage_backend": "r2",
+                "r2_bucket": upload_meta["bucket"],
+                "r2_key": upload_meta["key"],
+                "file_type": file_type,
+                "file_size": file_size,
+                "rows_processed": row_count,
+                "users_discovered": len(users_discovered),
+                "date_range": {
+                    "start": min_date,
+                    "end": max_date,
+                },
+                "status": "COMPLETED",  # File ingested and validated successfully
+                "created_at": now,
+                "started_at": now,
+                "completed_at": now,
+                "error": None,
+                "uploaded_by": user_id,
+            }
+
+            try:
+                saved = await ingestion_job_repository.create_job(job_doc)
+            except Exception as db_exc:
+                # Best-effort delete orphaned R2 object if MongoDB persistence fails
+                try:
+                    storage_service.delete_object(upload_meta["key"])
+                except Exception as cleanup_exc:
+                    logger.warning(
+                        "Best-effort R2 rollback cleanup failed for key '%s': %s",
+                        upload_meta["key"],
+                        str(cleanup_exc),
+                    )
+                raise db_exc
+
+            logger.info(
+                "Created R2 IngestionJob %s: %s (%s, %d rows, %d users)",
+                ingestion_id,
+                clean_filename,
+                file_type,
+                row_count,
+                len(users_discovered),
+            )
+            return saved
+
+        # Local filesystem fallback (development and offline tests)
+        stored_path = self.upload_dir / stored_filename
+
+        try:
+            with open(stored_path, "wb") as f:
+                f.write(file_bytes)
+        except Exception as e:
+            logger.error("Failed to write uploaded file to disk: %s", str(e))
+            raise RuntimeError(f"Failed to securely save upload: {str(e)}")
+
+        try:
+            _, row_count = self.validate_csv_content(stored_path, file_type)
+        except Exception as e:
+            if stored_path.exists():
+                try:
+                    stored_path.unlink()
+                except Exception:
+                    pass
+            logger.warning("Rejected invalid upload %s: %s", original_filename, str(e))
+            raise ValueError(str(e))
+
+        users_discovered, min_date, max_date = self._extract_upload_metadata(stored_path, stored_filename)
 
         job_doc = {
             "ingestion_id": ingestion_id,
             "filename": clean_filename,
             "stored_path": str(stored_path),
+            "storage_backend": "local",
             "file_type": file_type,
             "file_size": file_size,
             "rows_processed": row_count,
@@ -461,13 +567,54 @@ class IngestionService:
         if not job:
             raise ValueError(f"Ingestion job '{ingestion_id}' not found.")
 
-        stored_path = Path(job["stored_path"])
         file_type = job["file_type"]
+        r2_key = job.get("r2_key")
+        is_r2_job = (job.get("storage_backend") == "r2") or bool(r2_key)
 
-        if not stored_path.exists():
-            raise FileNotFoundError(f"Telemetry file missing at: {stored_path}")
+        tmp_dir_ctx = (
+            tempfile.TemporaryDirectory(prefix="sentinel_ing_proc_", dir=self._temp_root_dir())
+            if is_r2_job
+            else contextlib.nullcontext()
+        )
 
-        # 2. Register Detection Job
+        with tmp_dir_ctx as tmp_dir:
+            if is_r2_job:
+                if not r2_key:
+                    raise FileNotFoundError(f"Telemetry object key missing for ingestion job '{ingestion_id}'.")
+                raw_filename = os.path.basename(job.get("filename") or "telemetry.csv")
+                safe_name = re.sub(r"[^\w\.\-\_]", "_", raw_filename) or "telemetry.csv"
+                working_path = Path(str(tmp_dir)) / f"{ingestion_id}_{safe_name}"
+                storage_service.download_file(r2_key, working_path)
+            else:
+                stored_path_raw = job.get("stored_path")
+                if not stored_path_raw:
+                    raise FileNotFoundError(f"Telemetry file missing for ingestion job '{ingestion_id}'.")
+                working_path = Path(stored_path_raw)
+                if not working_path.exists():
+                    raise FileNotFoundError(f"Telemetry file missing at: {working_path}")
+
+            detection_id = await self._init_detection_job(job, ingestion_id)
+
+            # 3. Model Readiness Verification
+            if not detection_service.is_ready or detection_service.predictor is None:
+                err_msg = "Isolation Forest model artifacts are offline or not loaded."
+                await detection_job_repository.update_job(
+                    detection_id,
+                    {"status": "FAILED", "error": err_msg, "completion_time": datetime.now(timezone.utc)},
+                )
+                raise RuntimeError(err_msg)
+
+            return await self._execute_detection_pipeline(
+                job=job,
+                working_path=working_path,
+                ingestion_id=ingestion_id,
+                detection_id=detection_id,
+                file_type=file_type,
+            )
+
+    @staticmethod
+    async def _init_detection_job(job: Dict[str, Any], ingestion_id: str) -> str:
+        """Creates the initial PROCESSING DetectionJob record and returns its ID."""
         detection_id = f"DET_{uuid.uuid4().hex[:10].upper()}"
         start_time = datetime.now(timezone.utc)
         detection_doc = {
@@ -485,21 +632,23 @@ class IngestionService:
             "error": None,
         }
         await detection_job_repository.create_job(detection_doc)
+        return detection_id
 
-        # 3. Model Readiness Verification
-        if not detection_service.is_ready or detection_service.predictor is None:
-            err_msg = "Isolation Forest model artifacts are offline or not loaded."
-            await detection_job_repository.update_job(
-                detection_id,
-                {"status": "FAILED", "error": err_msg, "completion_time": datetime.now(timezone.utc)},
-            )
-            raise RuntimeError(err_msg)
-
+    async def _execute_detection_pipeline(
+        self,
+        job: Dict[str, Any],
+        working_path: Path,
+        ingestion_id: str,
+        detection_id: str,
+        file_type: str,
+    ) -> Dict[str, Any]:
+        """Runs feature extraction, Isolation Forest scoring, and alert creation on working_path."""
         predictor = detection_service.predictor
+        start_time = datetime.now(timezone.utc)
 
         try:
             # 4. Feature Extraction using Existing Production Preprocessing
-            feature_df = self.extract_features_from_file(stored_path, file_type)
+            feature_df = self.extract_features_from_file(working_path, file_type)
             n_observations = len(feature_df)
             n_users = feature_df["user_id"].nunique() if "user_id" in feature_df.columns else 0
 
@@ -529,13 +678,9 @@ class IngestionService:
                 }
 
             # 5. Model Inference: Exact 20 Features, Existing Scaler & Isolation Forest
-            # Verify feature order matches model
             ordered_df = feature_df[["user_id", "date"] + PRODUCTION_FEATURES].copy()
 
-            # Ensure scaler runs and scales features
             _ = predictor.scale_features(ordered_df)
-
-            # Predict anomaly scores & flags
             scored_df = predictor.predict_dataframe(ordered_df)
 
             # 6. Alert Creation and Persistence
@@ -555,10 +700,6 @@ class IngestionService:
                 if is_anomaly:
                     anomalies_count += 1
 
-                # Alert / observation persistence rule:
-                # 1. is_anomaly=True (Isolation Forest binary outlier) -> ANOMALY_ALERT
-                # 2. is_anomaly=False and score >= 50.0 (elevated sub-threshold observation) -> INFORMATIONAL_OBSERVATION
-                # 3. Normal observations (is_anomaly=False and score < 50.0) -> No record persisted or broadcast
                 if is_anomaly or score >= 50.0:
                     deviations = predictor.explain_record(row)
                     formatted_deviations = [

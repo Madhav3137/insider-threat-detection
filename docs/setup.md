@@ -90,7 +90,28 @@ GEMINI_API_KEY=
 JWT_SECRET=replace_with_a_secure_random_32_byte_secret_key
 JWT_ALGORITHM=HS256
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES=60
+
+# Optional: Email OTP Verification (set EMAIL_VERIFICATION_ENABLED=true in production)
+EMAIL_VERIFICATION_ENABLED=false
+EMAIL_PROVIDER=gmail
+
+# Gmail SMTP TLS (requires Google 2FA + 16-character App Password, never account password)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=
+
+# Alternative: Resend REST API
+RESEND_API_KEY=
+RESEND_FROM_EMAIL=SentinelAI Security <onboarding@resend.dev>
+OTP_HASH_SECRET=replace_with_a_separate_secure_random_32_byte_otp_secret
 ```
+
+### Cloud Deployment Notes (Render + Vercel + Atlas)
+
+- **Backend (Render)**: Set `ENVIRONMENT=production`, `CORS_ORIGINS=https://<your-vercel-domain>`, strong 64-hex `JWT_SECRET` and distinct `OTP_HASH_SECRET`, and configure either Gmail SMTP (`EMAIL_PROVIDER=gmail`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USERNAME`, `SMTP_PASSWORD` App Password, `SMTP_FROM_EMAIL`) or Resend (`EMAIL_PROVIDER=resend`, verified domain `RESEND_FROM_EMAIL`, `RESEND_API_KEY`).
+- **Frontend (Vercel)**: Set `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` and `VITE_WS_URL=wss://<your-render-service>.onrender.com`.
 
 ---
 

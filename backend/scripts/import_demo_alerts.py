@@ -19,7 +19,7 @@ ROOT_DIR = BACKEND_DIR.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.core.config import settings
-from app.db.database import db_manager
+from app.db.database import db_manager, sanitize_mongodb_uri
 from app.db.repositories import alert_repository
 from app.services.detection_service import detection_service
 
@@ -67,7 +67,10 @@ async def import_top_anomalies():
     # Connect to MongoDB
     connected = await db_manager.connect(settings.MONGODB_URI, settings.MONGODB_DATABASE)
     if not connected:
-        logger.error("Could not connect to MongoDB at %s. Please check if MongoDB is running.", settings.MONGODB_URI)
+        logger.error(
+            "Could not connect to MongoDB (%s). Please check if MongoDB is running.",
+            sanitize_mongodb_uri(settings.MONGODB_URI),
+        )
         return
 
     imported_count = 0

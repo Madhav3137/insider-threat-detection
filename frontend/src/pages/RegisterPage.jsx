@@ -42,8 +42,21 @@ const RegisterPage = () => {
     setError(null);
 
     try {
-      await register(name, email, password);
-      navigate('/', { replace: true });
+      const result = await register(name, email, password);
+      if (result?.verificationRequired) {
+        navigate('/verify-email', {
+          replace: true,
+          state: {
+            email: result.email || email,
+            message: result.message,
+            resendCooldownSeconds: result.resendCooldownSeconds ?? 60,
+            expiresInSeconds: result.expiresInSeconds ?? 300,
+            fromRegistration: true,
+          },
+        });
+      } else {
+        navigate('/', { replace: true });
+      }
     } catch (err) {
       setError(err.message || 'Registration failed. Email may already be in use.');
     } finally {
